@@ -32,7 +32,9 @@ Si misurano da F0 in poi (`npm run measure`, oppure `-SkipBuild` lanciando lo sc
 Lo script mette da parte la sessione dell'utente e parte sempre da uno stato pulito.
 Una fase non è chiusa se sfora un limite.
 
-Ultima misura (1.2.0, build release, sessione isolata): installer 2,5 MB · RAM 73,5–79,2 MB · avvio a regime 499–508 ms (1.1.2: RAM 71,8–72,4 MB, avvio 538–690 ms).
+Ultima misura, **2.0.0 nativa** (build release, sessione isolata, stesso metodo di `scripts/measure.ps1`: RAM privata dell'albero dei processi): installer 1,5 MB · eseguibile 3,4 MB · RAM 3,0–3,1 MB con un file, 3,7 MB con questo repository aperto · finestra in 63–93 ms a regime. Sulla stessa macchina, lo stesso giorno, la Tauri: installer 3,8 MB · eseguibile 6,7 MB · RAM 74,6 MB · editor pronto in 397 ms (circa 24 volte la RAM della nativa).
+
+Misura precedente, Tauri (1.2.0, build release, sessione isolata): installer 2,5 MB · RAM 73,5–79,2 MB · avvio a regime 499–508 ms (1.1.2: RAM 71,8–72,4 MB, avvio 538–690 ms).
 Con un repository aperto (29 commit): RAM 79–83 MB. Con una cartella che contiene due repository (`rndProjects`): RAM 80–82 MB, avvio 552–620 ms. Misura post-F6, con un repository di 329 commit e la tab Git visibile: ~95 MB; prima della virtualizzazione del log era ~130 MB.
 **Rischio aperto:** il primo avvio dopo una build (cache file del sistema operativo fredda) arriva a 1,0–1,3 s, oltre il limite; a regime e con profilo WebView2 vuoto resta ~500 ms. Da ricontrollare dopo un riavvio del PC.
 
