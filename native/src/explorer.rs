@@ -35,6 +35,8 @@ pub struct Explorer {
     hwnd: Cell<HWND>,
     root: RefCell<Option<PathBuf>>,
     nodes: RefCell<Vec<Node>>,
+    /// Prima voce visibile quando una cartella comincia ad aprirsi (0 = nessuna).
+    top_before_expand: Cell<HTREEITEM>,
 }
 
 const MENU_NEW_FILE: usize = 1;
@@ -69,7 +71,7 @@ impl Explorer {
         send(hwnd, TVM_SETEXTENDEDSTYLE, TVS_EX_DOUBLEBUFFER as usize, TVS_EX_DOUBLEBUFFER as isize);
         send(hwnd, TVM_SETBKCOLOR, 0, palette.panel as isize);
         send(hwnd, TVM_SETTEXTCOLOR, 0, palette.fg as isize);
-        Explorer { hwnd: Cell::new(hwnd), root: RefCell::new(None), nodes: RefCell::new(Vec::new()) }
+        Explorer { hwnd: Cell::new(hwnd), root: RefCell::new(None), nodes: RefCell::new(Vec::new()), top_before_expand: Cell::new(0) }
     }
 
     pub fn hwnd(&self) -> HWND {
@@ -270,6 +272,18 @@ impl Explorer {
                 let view = unsafe { &*(lparam as *const NMTREEVIEWW) };
                 if let Some(index) = self.node_of(view.itemNew.hItem) {
                     self.load(index);
+                }
+                // Aprendo una cartella la TreeView scorre per mostrarne il contenuto e le voci saltano sotto il mouse:
+                // come nella versione Tauri l'albero resta fermo (si ripristina in TVN_ITEMEXPANDED).
+                if view.action & TVE_EXPAND != 0 {
+                    self.top_before_expand.set(send(self.hwnd(), TVM_GETNEXTITEM, TVGN_FIRSTVISIBLE as usize, 0) as HTREEITEM);
+                }
+                (0, None)
+            }
+            TVN_ITEMEXPANDEDW => {
+                let top = self.top_before_expand.replace(0);
+                if top != 0 {
+                    send(self.hwnd(), TVM_SELECTITEM, TVGN_FIRSTVISIBLE as usize, top as isize);
                 }
                 (0, None)
             }

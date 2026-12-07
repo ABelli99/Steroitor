@@ -2106,7 +2106,8 @@ impl App {
             fill(dc, &RECT { left: tab.right - 1, top, right: tab.right, bottom: bottom - 1 }, palette.border);
             let close_rect = RECT { left: tab.right - self.scale(6) - close, top: (top + bottom - close) / 2, right: tab.right - self.scale(6), bottom: (top + bottom + close) / 2 };
             let label = RECT { left: tab.left + self.scale(12), right: close_rect.left - self.scale(6), ..tab };
-            text(dc, &name, &label, if active { palette.fg } else { palette.muted }, DT_LEFT | DT_END_ELLIPSIS);
+            let color = self.tab_color(doc).unwrap_or(if active { palette.fg } else { palette.muted });
+            text(dc, &name, &label, color, DT_LEFT | DT_END_ELLIPSIS);
             let over_close = pointer.is_some_and(|(x, y)| contains(&close_rect, x, y));
             if over_close {
                 round_rect(dc, &close_rect, Some(palette.hover), None, self.scale(4));
@@ -2387,6 +2388,22 @@ impl App {
             }
         }
         self.invalidate();
+    }
+
+    /// Nome della tab coi colori del diff della tab Commit: verde se il file è nuovo (mai salvato, aggiunto o non
+    /// tracciato), blu se è cambiato (rispetto a HEAD o non salvato), rosso se è in conflitto; None se è com'era.
+    fn tab_color(&self, doc: &Doc) -> Option<u32> {
+        let palette = &self.palette;
+        let Some(path) = &doc.path else { return Some(palette.git_added) };
+        let colors = self.colors.borrow();
+        // Un file in una cartella non tracciata non compare da solo in `git status`: conta la cartella.
+        let status = colors.of(path).or_else(|| path.ancestors().skip(1).find_map(|dir| colors.of(dir).filter(|status| *status == FileStatus::Untracked)));
+        match status {
+            Some(FileStatus::Added | FileStatus::Untracked) => Some(palette.git_added),
+            Some(FileStatus::Modified | FileStatus::Deleted) => Some(palette.git_modified),
+            Some(FileStatus::Conflict) => Some(palette.danger),
+            _ => doc.dirty.then_some(palette.git_modified),
+        }
     }
 
     fn git_color(&self, param: LPARAM) -> Option<u32> {
@@ -3828,9 +3845,8 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, 
                 return match draw.nmcd.dwDrawStage {
                     CDDS_PREPAINT => CDRF_NOTIFYITEMDRAW as LRESULT,
                     CDDS_ITEMPREPAINT => {
-                        if let Some(color) = app.git_color(draw.nmcd.lItemlParam) {
-                            draw.clrText = color;
-                        }
+                        // Sempre un colore esplicito: sulla voce selezionata il tema scuro metterebbe il testo scuro sul blu.
+                        draw.clrText = app.git_color(draw.nmcd.lItemlParam).unwrap_or(app.palette.fg);
                         // Selezione blu come nella versione Tauri (piena col focus): il tema la disegnerebbe grigia.
                         if draw.nmcd.uItemState & CDIS_SELECTED != 0 {
                             draw.nmcd.uItemState &= !(CDIS_SELECTED | CDIS_FOCUS);
