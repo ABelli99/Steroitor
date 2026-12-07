@@ -29,7 +29,12 @@ const FILTER_ROW: i32 = 31;
 const FILTER_WIDTH: i32 = 150;
 const FILTER_HEIGHT: i32 = 22;
 const BRANCHES_WIDTH: i32 = 180;
-const DETAILS_WIDTH: i32 = 320;
+/// Larghezza dei dettagli del commit (px a 96 DPI): predefinita e limiti del trascinamento, come nella versione Tauri.
+pub const DETAILS_WIDTH: i32 = 300;
+const DETAILS_MIN: i32 = 200;
+const DETAILS_MAX: i32 = 900;
+/// Il log resta largo almeno così quando si allargano i dettagli.
+const LOG_MIN: i32 = 200;
 const MESSAGE_HEIGHT: i32 = 64;
 const BUTTON_ROW: i32 = 36;
 const LIST_HEADER: i32 = 28;
@@ -158,6 +163,8 @@ pub struct Panel {
     pub tab: Cell<Tab>,
     /// Altezza in pixel a 96 DPI.
     pub height: Cell<i32>,
+    /// Larghezza dei dettagli del commit in px a 96 DPI.
+    pub details_width: Cell<i32>,
     pub console: Sci,
     pub branches: List,
     pub log: List,
@@ -453,6 +460,7 @@ impl Panel {
             visible: Cell::new(false),
             tab: Cell::new(Tab::Console),
             height: Cell::new(200),
+            details_width: Cell::new(DETAILS_WIDTH),
             console,
             branches: list(),
             log: list(),
@@ -569,6 +577,31 @@ impl Panel {
         body.left + ((body.right - body.left) * 45 / 100).min(scale(420))
     }
 
+    /// Colonna del log tra i branch e, se c'è un commit selezionato, i dettagli.
+    fn git_center(&self, body: &RECT, details: bool, scale: &impl Fn(i32) -> i32) -> RECT {
+        let left = body.left + scale(BRANCHES_WIDTH);
+        let width = scale(self.details_width.get()).min(body.right - left - scale(LOG_MIN)).max(scale(DETAILS_MIN));
+        RECT { left, right: if details { body.right - width } else { body.right }, ..*body }
+    }
+
+    /// Divisore tra log e dettagli (qualche pixel per lato), quando i dettagli sono mostrati.
+    pub fn details_splitter(&self, rect: RECT, scale: impl Fn(i32) -> i32) -> Option<RECT> {
+        let shown = self.visible.get() && self.tab.get() == Tab::Git && self.root.borrow().is_some() && self.selected_commit.borrow().is_some();
+        if !shown {
+            return None;
+        }
+        let body = self.body(rect, &scale);
+        let x = self.git_center(&body, true, &scale).right;
+        Some(RECT { left: x - scale(2), right: x + scale(3), ..body })
+    }
+
+    /// Trascinamento del divisore: i dettagli vanno dal punto `x` al bordo destro del pannello.
+    pub fn drag_details(&self, rect: RECT, x: i32, scale: impl Fn(i32) -> i32) {
+        let body = self.body(rect, &scale);
+        let width = (body.right - x) * 96 / scale(96).max(1);
+        self.details_width.set(width.clamp(DETAILS_MIN, DETAILS_MAX));
+    }
+
     /// Caselle dei filtri del log (150 px, bordo arrotondato): il campo di testo sta dentro, la cornice la disegna `paint`.
     fn filter_boxes(center: &RECT, scale: &impl Fn(i32) -> i32) -> [RECT; 3] {
         [0, 1, 2].map(|index| {
@@ -614,13 +647,13 @@ impl Panel {
         let repo = self.root.borrow().is_some();
         let git = visible && tab == Tab::Git && repo;
         let details = git && self.selected_commit.borrow().is_some();
-        let center = RECT { left: body.left + scale(BRANCHES_WIDTH), right: if details { body.right - scale(DETAILS_WIDTH) } else { body.right }, ..body };
+        let center = self.git_center(&body, details, &scale);
         place(self.branches.hwnd, git, RECT { right: center.left - 1, ..body });
-        place(self.details.hwnd, details, RECT { left: center.right + 1, ..body });
+        place(self.details.hwnd, details, RECT { left: center.right + scale(3), ..body });
         for (edit, area) in [self.filter_text, self.filter_author, self.filter_path].into_iter().zip(Self::filter_boxes(&center, &scale)) {
             place(edit, git, Self::inset(&area, scale(6), scale(3)));
         }
-        place(self.log.hwnd, git, RECT { top: center.top + scale(FILTER_ROW), ..center });
+        place(self.log.hwnd, git, RECT { top: center.top + scale(FILTER_ROW), right: if details { center.right - scale(2) } else { center.right }, ..center });
 
         let commit = visible && tab == Tab::Commit && repo;
         let split = Self::commit_split(&body, &scale);
@@ -794,7 +827,7 @@ impl Panel {
 
         if self.tab.get() == Tab::Git {
             let details = self.selected_commit.borrow().is_some();
-            let center = RECT { left: body.left + scale(BRANCHES_WIDTH), right: if details { body.right - scale(DETAILS_WIDTH) } else { body.right }, ..body };
+            let center = self.git_center(&body, details, &scale);
             fill(dc, &RECT { left: center.left - 1, right: center.left, ..body }, palette.border);
             if details {
                 fill(dc, &RECT { left: center.right, right: center.right + 1, ..body }, palette.border);
@@ -1163,8 +1196,11 @@ impl Panel {
             DeleteObject(pen);
             left += self.graph_width.get() as i32 * lane + gap;
         }
-        let date = RECT { left: rect.right - scale(8) - scale(110), right: rect.right - scale(8), ..rect };
-        let author = RECT { left: date.left - gap - scale(140), right: date.left - gap, ..rect };
+        // Come la griglia CSS: senza spazio il messaggio (1fr) scende a zero e autore e data escono a destra, tagliati.
+        let subject_left = left + scale(64) + gap;
+        let author_left = (rect.right - scale(8) - scale(110) - gap - scale(140)).max(subject_left + gap);
+        let author = RECT { left: author_left, right: author_left + scale(140), ..rect };
+        let date = RECT { left: author.right + gap, right: author.right + gap + scale(110), ..rect };
         text(dc, &relative_time(commit.timestamp, now()), &date, palette.muted, DT_LEFT | DT_END_ELLIPSIS);
         text(dc, &commit.author, &author, palette.muted, DT_LEFT | DT_END_ELLIPSIS);
         SelectObject(dc, fonts.mono);

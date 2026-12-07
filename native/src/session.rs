@@ -60,6 +60,8 @@ pub struct Session {
     pub panel_visible: Option<bool>,
     /// Altezza del pannello inferiore in pixel a 96 DPI.
     pub panel_height: Option<i32>,
+    /// Larghezza dei dettagli del commit nella tab Git, in pixel a 96 DPI.
+    pub details_width: Option<i32>,
     /// "console", "git" o "commit".
     pub panel_tab: Option<String>,
     /// left, top, right, bottom in pixel dello schermo.
