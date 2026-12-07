@@ -1,14 +1,16 @@
-; Installer della versione nativa: per utente (niente amministratore), separato da quello della versione Tauri.
-; Si compila con build.ps1, che passa VERSION, EXE e OUT.
+; Installer di Steroitor: per utente (niente amministratore). Si compila con build.ps1, che passa VERSION, EXE e OUT.
+; Stessa cartella e stessa chiave di disinstallazione dell'installer Tauri della 1.x: la 2.x la aggiorna al suo posto.
 Unicode true
 !include "MUI2.nsh"
 
-!define NAME "Steroitor Native"
-!define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\SteroitorNative"
+!define NAME "Steroitor"
+!define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Steroitor"
+; Installazione della 0.1.0-alpha ("Steroitor Native"), da togliere.
+!define OLD_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\SteroitorNative"
 
 Name "${NAME} ${VERSION}"
 OutFile "${OUT}"
-InstallDir "$LOCALAPPDATA\Programs\${NAME}"
+InstallDir "$LOCALAPPDATA\${NAME}"
 InstallDirRegKey HKCU "${UNINSTALL_KEY}" "InstallLocation"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
@@ -24,6 +26,17 @@ SetCompressor /SOLID lzma
 !insertmacro MUI_LANGUAGE "Italian"
 
 Section
+  ; La vecchia "Steroitor Native": file, collegamento e voce in App installate.
+  ReadRegStr $0 HKCU "${OLD_KEY}" "InstallLocation"
+  StrCmp $0 "" old_done
+    Delete "$0\steroitor.exe"
+    Delete "$0\icon.ico"
+    Delete "$0\uninstall.exe"
+    RMDir "$0"
+  old_done:
+  Delete "$SMPROGRAMS\Steroitor Native.lnk"
+  DeleteRegKey HKCU "${OLD_KEY}"
+
   SetOutPath "$INSTDIR"
   File "/oname=steroitor.exe" "${EXE}"
   File "..\..\src-tauri\icons\icon.ico"
@@ -39,7 +52,7 @@ Section
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoRepair" 1
 SectionEnd
 
-; Impostazioni e sessione (%APPDATA%\it.overzoom.steroitor) restano: sono condivise con la versione Tauri.
+; Impostazioni e sessione (%APPDATA%\it.overzoom.steroitor) restano.
 Section "Uninstall"
   Delete "$INSTDIR\steroitor.exe"
   Delete "$INSTDIR\icon.ico"

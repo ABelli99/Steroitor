@@ -1,4 +1,4 @@
-# Build release della versione nativa e installer NSIS in native\target\release\steroitor_native_v<versione>.
+# Build release e installer NSIS in native\target\release\steroitor_v<versione>.
 # NSIS: quello scaricato da Tauri, oppure makensis nel PATH.
 $ErrorActionPreference = 'Stop'
 $native = Split-Path $PSScriptRoot
@@ -11,9 +11,9 @@ $env:CARGO_TARGET_DIR = "$native\target\installer-build"
 cargo build --release --manifest-path "$native\Cargo.toml"
 if ($LASTEXITCODE) { throw 'cargo build fallita' }
 
-$out = "$native\target\release\steroitor_native_v$version"
+$out = "$native\target\release\steroitor_v$version"
 New-Item -ItemType Directory -Force $out | Out-Null
 Copy-Item "$env:CARGO_TARGET_DIR\release\steroitor.exe" $out
-& $makensis /V2 "/DVERSION=$version" "/DEXE=$out\steroitor.exe" "/DOUT=$out\Steroitor-Native_${version}_x64-setup.exe" "$PSScriptRoot\steroitor-native.nsi"
+& $makensis /V2 "/DVERSION=$version" "/DEXE=$out\steroitor.exe" "/DOUT=$out\Steroitor_${version}_x64-setup.exe" "$PSScriptRoot\steroitor.nsi"
 if ($LASTEXITCODE) { throw 'makensis fallito' }
 Get-ChildItem $out

@@ -1,8 +1,8 @@
 [package]
-name = "steroitor-native"
+name = "steroitor"
 version = "2.0.0"
 edition = "2021"
-description = "Steroitor nativo: Win32 + Scintilla, senza webview"
+description = "Steroitor: Win32 + Scintilla, senza webview"
 
 [[bin]]
 name = "steroitor"
