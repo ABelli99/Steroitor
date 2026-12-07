@@ -247,7 +247,7 @@ pub struct App {
     explorer: Explorer,
     panel: Panel,
     dragging_panel: Cell<bool>,
-    dragging_details: Cell<bool>,
+    dragging_split: Cell<Option<panel::Split>>,
     find: FindBar,
     palette: Palette,
     settings: RefCell<Settings>,
@@ -506,7 +506,7 @@ impl App {
             explorer: Explorer::create(hwnd, instance, &palette),
             panel: Panel::create(hwnd, instance, &palette),
             dragging_panel: Cell::new(false),
-            dragging_details: Cell::new(false),
+            dragging_split: Cell::new(None),
             find: FindBar::create(hwnd, instance),
             palette,
             compare: Compare::create(hwnd, instance, &palette, settings.editor.font_size_fraction(), worker.clone()),
@@ -558,6 +558,7 @@ impl App {
         app.panel.visible.set(session.panel_visible.unwrap_or(true));
         app.panel.height.set(session.panel_height.unwrap_or(200));
         app.panel.details_width.set(session.details_width.unwrap_or(panel::DETAILS_WIDTH));
+        app.panel.preview_split.set(session.preview_split.unwrap_or(0.5).clamp(0.0, 1.0));
         app.panel.tab.set(match session.panel_tab.as_deref() {
             Some("git") => Tab::Git,
             Some("commit") => Tab::Commit,
@@ -3391,8 +3392,8 @@ impl App {
         RECT { top: status.top - self.panel_height(), bottom: status.top, ..status }
     }
 
-    fn over_details_splitter(&self, x: i32, y: i32) -> bool {
-        self.panel.details_splitter(self.panel_rect(), |value| self.scale(value)).is_some_and(|splitter| contains(&splitter, x, y))
+    fn panel_splitter_at(&self, x: i32, y: i32) -> Option<panel::Split> {
+        self.panel.splitter_at(self.panel_rect(), x, y, |value| self.scale(value))
     }
 
     fn over_panel_splitter(&self, y: i32) -> bool {
@@ -3412,8 +3413,8 @@ impl App {
             unsafe { SetCapture(self.hwnd) };
             return;
         }
-        if self.over_details_splitter(x, y) {
-            self.dragging_details.set(true);
+        if let Some(split) = self.panel_splitter_at(x, y) {
+            self.dragging_split.set(Some(split));
             // SAFETY: vedi sopra.
             unsafe { SetCapture(self.hwnd) };
             return;
@@ -3604,8 +3605,8 @@ impl App {
             self.panel.height.set(height * 96 / self.dpi().max(1));
             return self.layout_now();
         }
-        if self.dragging_details.get() {
-            self.panel.drag_details(self.panel_rect(), x, |value| self.scale(value));
+        if let Some(split) = self.dragging_split.get() {
+            self.panel.drag(split, self.panel_rect(), x, |value| self.scale(value));
             return self.layout_now();
         }
         if self.tab_drag.get().is_some() {
@@ -3719,6 +3720,7 @@ impl App {
             panel_visible: Some(self.panel.visible.get()),
             panel_height: Some(self.panel.height.get()),
             details_width: Some(self.panel.details_width.get()),
+            preview_split: Some(self.panel.preview_split.get()),
             panel_tab: Some(match self.panel.tab.get() {
                 Tab::Console => "console",
                 Tab::Git => "git",
@@ -3743,7 +3745,7 @@ impl App {
         let over_splitter = self.splitter_rect().is_some_and(|splitter| contains(&splitter, point.x, point.y));
         let clickable = contains(&self.eol_rect.get(), point.x, point.y) || contains(&self.minimap_rect.get(), point.x, point.y) || contains(&self.wrap_rect.get(), point.x, point.y) || self.vcs_rects.borrow().iter().any(|(rect, _)| contains(rect, point.x, point.y)) || self.project_at(point.x, point.y).is_some() || self.header_button_at(point.x, point.y).is_some() || self.top_button_at(point.x, point.y).is_some();
         let over_panel = self.over_panel_splitter(point.y) || self.dragging_panel.get();
-        let over_details = self.over_details_splitter(point.x, point.y) || self.dragging_details.get();
+        let over_details = self.panel_splitter_at(point.x, point.y).is_some() || self.dragging_split.get().is_some();
         let cursor = match (over_splitter || over_details || self.dragging.get(), clickable) {
             _ if over_panel => IDC_SIZENS,
             (true, _) => IDC_SIZEWE,
@@ -3812,7 +3814,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, 
             0
         }
         WM_LBUTTONUP => {
-            if app.dragging.replace(false) | app.dragging_panel.replace(false) | app.dragging_details.replace(false) | app.tab_drag.take().is_some() {
+            if app.dragging.replace(false) | app.dragging_panel.replace(false) | app.dragging_split.take().is_some() | app.tab_drag.take().is_some() {
                 ReleaseCapture();
             }
             0

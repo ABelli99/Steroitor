@@ -114,6 +114,13 @@ pub enum BranchRow {
 }
 
 /// Riga dei dettagli del commit selezionato.
+/// Divisori trascinabili del pannello.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Split {
+    Details,
+    Preview,
+}
+
 #[derive(Clone)]
 pub enum DetailRow {
     Subject(String),
@@ -165,6 +172,8 @@ pub struct Panel {
     pub height: Cell<i32>,
     /// Larghezza dei dettagli del commit in px a 96 DPI.
     pub details_width: Cell<i32>,
+    /// Quota della vista "prima" nel confronto della tab Commit (0 = solo "dopo", 1 = solo "prima").
+    pub preview_split: Cell<f64>,
     pub console: Sci,
     pub branches: List,
     pub log: List,
@@ -461,6 +470,7 @@ impl Panel {
             tab: Cell::new(Tab::Console),
             height: Cell::new(200),
             details_width: Cell::new(DETAILS_WIDTH),
+            preview_split: Cell::new(0.5),
             console,
             branches: list(),
             log: list(),
@@ -584,22 +594,40 @@ impl Panel {
         RECT { left, right: if details { body.right - width } else { body.right }, ..*body }
     }
 
-    /// Divisore tra log e dettagli (qualche pixel per lato), quando i dettagli sono mostrati.
-    pub fn details_splitter(&self, rect: RECT, scale: impl Fn(i32) -> i32) -> Option<RECT> {
-        let shown = self.visible.get() && self.tab.get() == Tab::Git && self.root.borrow().is_some() && self.selected_commit.borrow().is_some();
-        if !shown {
+    /// Bordo tra "prima" e "dopo" nel confronto della tab Commit, che occupa da `split` al bordo destro.
+    fn preview_middle(&self, body: &RECT, split: i32, scale: &impl Fn(i32) -> i32) -> i32 {
+        let (left, right) = (split + scale(2), body.right - scale(3));
+        left + ((right - left).max(0) as f64 * self.preview_split.get()).round() as i32
+    }
+
+    /// Divisore sotto il punto: tra log e dettagli (tab Git) o tra "prima" e "dopo" (tab Commit), qualche pixel per lato.
+    pub fn splitter_at(&self, rect: RECT, x: i32, y: i32, scale: impl Fn(i32) -> i32) -> Option<Split> {
+        if !self.visible.get() || self.root.borrow().is_none() {
             return None;
         }
         let body = self.body(rect, &scale);
-        let x = self.git_center(&body, true, &scale).right;
-        Some(RECT { left: x - scale(2), right: x + scale(3), ..body })
+        let (split, top, middle) = match self.tab.get() {
+            Tab::Git if self.selected_commit.borrow().is_some() => (Split::Details, body.top, self.git_center(&body, true, &scale).right),
+            Tab::Commit => (Split::Preview, body.top + scale(LIST_HEADER), self.preview_middle(&body, Self::commit_split(&body, &scale), &scale)),
+            _ => return None,
+        };
+        (x >= middle - scale(2) && x < middle + scale(3) && y >= top && y < body.bottom).then_some(split)
     }
 
-    /// Trascinamento del divisore: i dettagli vanno dal punto `x` al bordo destro del pannello.
-    pub fn drag_details(&self, rect: RECT, x: i32, scale: impl Fn(i32) -> i32) {
+    /// Trascinamento di un divisore fino al punto `x`. I dettagli vanno da 200 a 900 px; il confronto si può
+    /// chiudere del tutto da un lato (per un file nuovo il "prima" non serve).
+    pub fn drag(&self, split: Split, rect: RECT, x: i32, scale: impl Fn(i32) -> i32) {
         let body = self.body(rect, &scale);
-        let width = (body.right - x) * 96 / scale(96).max(1);
-        self.details_width.set(width.clamp(DETAILS_MIN, DETAILS_MAX));
+        match split {
+            Split::Details => {
+                let width = (body.right - x) * 96 / scale(96).max(1);
+                self.details_width.set(width.clamp(DETAILS_MIN, DETAILS_MAX));
+            }
+            Split::Preview => {
+                let (left, right) = (Self::commit_split(&body, &scale) + scale(2), body.right - scale(3));
+                self.preview_split.set((f64::from(x - left) / f64::from((right - left).max(1))).clamp(0.0, 1.0));
+            }
+        }
     }
 
     /// Caselle dei filtri del log (150 px, bordo arrotondato): il campo di testo sta dentro, la cornice la disegna `paint`.
@@ -664,9 +692,10 @@ impl Panel {
         place(self.files.hwnd, commit, RECT { top: left.top + scale(LIST_HEADER), bottom: list_bottom, ..left });
         place(self.message, commit && !operation, Self::inset(&message, scale(8), scale(6)));
         let pane_top = body.top + scale(LIST_HEADER);
-        let middle = (split + 1 + body.right) / 2;
-        place(self.preview[0].hwnd, commit, RECT { left: split + 1, top: pane_top, right: middle - 1, ..body });
-        place(self.preview[1].hwnd, commit, RECT { left: middle, top: pane_top, ..body });
+        // Tra le due viste resta una fascia libera di 5 px: è il divisore, e i clic lì arrivano alla finestra principale.
+        let middle = self.preview_middle(&body, split, &scale);
+        place(self.preview[0].hwnd, commit && middle - scale(2) > split, RECT { left: split + 1, top: pane_top, right: middle - scale(2), ..body });
+        place(self.preview[1].hwnd, commit && middle + scale(3) < body.right, RECT { left: middle + scale(3), top: pane_top, ..body });
     }
 
     unsafe fn button(dc: HDC, palette: &Palette, area: RECT, label: &str, primary: bool, enabled: bool) {
@@ -844,6 +873,8 @@ impl Panel {
         } else {
             let split = Self::commit_split(&body, &scale);
             fill(dc, &RECT { left: split - 1, right: split, ..body }, palette.border);
+            let middle = self.preview_middle(&body, split, &scale);
+            fill(dc, &RECT { left: middle, top: body.top + scale(LIST_HEADER), right: middle + 1, ..body }, palette.border);
             fill(dc, &RECT { top: body.top + scale(LIST_HEADER) - 1, bottom: body.top + scale(LIST_HEADER), ..body }, palette.border);
             let changes = self.changes.borrow();
             let staged = changes.iter().filter(|file| file.staged).count();

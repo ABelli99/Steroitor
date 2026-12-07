@@ -62,6 +62,8 @@ pub struct Session {
     pub panel_height: Option<i32>,
     /// Larghezza dei dettagli del commit nella tab Git, in pixel a 96 DPI.
     pub details_width: Option<i32>,
+    /// Quota della vista "prima" nel confronto della tab Commit (0–1).
+    pub preview_split: Option<f64>,
     /// "console", "git" o "commit".
     pub panel_tab: Option<String>,
     /// left, top, right, bottom in pixel dello schermo.
