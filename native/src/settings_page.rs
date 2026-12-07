@@ -187,7 +187,7 @@ unsafe fn paint(hwnd: HWND, page: &mut Page) {
     let old_bitmap = SelectObject(dc, bitmap);
     let s = |value: i32| scaled(hwnd, value);
     let palette = page.palette;
-    let previous = SelectObject(dc, SendMessageW(hwnd, WM_GETFONT, 0, 0) as HFONT);
+    let previous = SelectObject(dc, crate::dialogs::font_of(hwnd));
     SetBkMode(dc, TRANSPARENT as i32);
     let mut hits = Vec::new();
 
@@ -200,8 +200,7 @@ unsafe fn paint(hwnd: HWND, page: &mut Page) {
             for (index, (label, _, _)) in FIELDS.iter().enumerate() {
                 text(dc, label, &row(top + index as i32 * s(ROW)), palette.fg, DT_LEFT);
                 let field = RECT { left: main.left + s(FORM - FIELD), top: top + index as i32 * s(ROW), right: main.left + s(FORM), bottom: top + index as i32 * s(ROW) + s(26) };
-                fill(dc, &field, palette.editor);
-                frame(dc, &field, if GetFocus() == page.edits[index] { palette.accent } else { palette.border });
+                crate::paint::round_rect(dc, &field, Some(palette.editor), Some(if GetFocus() == page.edits[index] { palette.accent } else { palette.border }), s(4));
             }
             let check_row = row(top + 4 * s(ROW));
             hits.push((checkbox(dc, &palette, main.left, &check_row, "Indenta con il carattere tab", page.use_tabs, palette.fg), Hit::UseTabs));
@@ -393,7 +392,7 @@ pub fn edit(owner: HWND, palette: &Palette, font: HFONT, current: &Settings, she
         let mut origin = POINT { x: 0, y: 0 };
         ClientToScreen(owner, &mut origin);
         let hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, class_name.as_ptr(), std::ptr::null(), WS_POPUP | WS_CLIPCHILDREN, origin.x, origin.y, client.right, client.bottom, owner, std::ptr::null_mut(), instance, std::ptr::null());
-        SendMessageW(hwnd, WM_SETFONT, font as usize, 0);
+        crate::dialogs::remember_font(hwnd, font);
         let face = wide("Segoe UI");
         let title_font = CreateFontW(-scaled(owner, 15), 0, 0, 0, 600, 0, 0, 0, DEFAULT_CHARSET as u32, 0, 0, CLEARTYPE_QUALITY as u32, 0, face.as_ptr());
         let edit_class = wide("EDIT");
@@ -469,6 +468,7 @@ pub fn edit(owner: HWND, palette: &Palette, font: HFONT, current: &Settings, she
         let raw: Vec<String> = edits.iter().map(|&edit| window_text(edit)).collect();
         KillTimer(hwnd, FOLLOW_TIMER);
         EnableMenuItem(GetSystemMenu(owner, 0), SC_CLOSE, MF_BYCOMMAND | MF_ENABLED);
+        crate::dialogs::forget_font(hwnd);
         DestroyWindow(hwnd);
         DeleteObject(title_font);
         let page = page?;

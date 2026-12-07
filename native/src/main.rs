@@ -14,6 +14,7 @@ mod hunks;
 mod icons;
 mod lang;
 mod list;
+mod menu;
 mod minimap;
 mod paint;
 mod panel;

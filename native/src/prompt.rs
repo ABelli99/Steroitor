@@ -49,7 +49,7 @@ unsafe extern "system" fn prompt_proc(hwnd: HWND, message: u32, wparam: WPARAM, 
                 let palette = &state.palette;
                 fill(dc, &client, palette.panel);
                 frame(dc, &client, palette.border);
-                let previous = SelectObject(dc, SendMessageW(hwnd, WM_GETFONT, 0, 0) as HFONT);
+                let previous = SelectObject(dc, crate::dialogs::font_of(hwnd));
                 SetBkMode(dc, TRANSPARENT as i32);
                 let mut top = s(PADDING);
                 text(dc, &state.title, &RECT { left: s(PADDING), top, right: client.right - s(PADDING), bottom: top + s(LINE) }, palette.fg, DT_LEFT | DT_END_ELLIPSIS);
@@ -124,7 +124,7 @@ fn ask(owner: HWND, palette: &Palette, font: HFONT, title: &str, label: &str, in
         let left = origin.x + (client.right - width) / 2;
         let top = origin.y + client.bottom * 15 / 100;
         let hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, class_name.as_ptr(), std::ptr::null(), WS_POPUP, left, top, width, height, owner, std::ptr::null_mut(), instance, std::ptr::null());
-        SendMessageW(hwnd, WM_SETFONT, font as usize, 0);
+        crate::dialogs::remember_font(hwnd, font);
         let edit_class = wide("EDIT");
         let style = if multiline { WS_VSCROLL | (ES_MULTILINE | ES_WANTRETURN | ES_AUTOVSCROLL) as u32 } else { ES_AUTOHSCROLL as u32 };
         let field_top = s(PADDING) + s(LINE) + label_line + s(8);
@@ -165,6 +165,7 @@ fn ask(owner: HWND, palette: &Palette, font: HFONT, title: &str, label: &str, in
         }
         let value = window_text(edit).trim().to_string();
         EnableWindow(owner, 1);
+        crate::dialogs::forget_font(hwnd);
         DestroyWindow(hwnd);
         DeleteObject(brush);
         if !mono.is_null() {

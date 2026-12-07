@@ -15,6 +15,11 @@ pub enum Role {
     Attribute,
     Muted,
     Danger,
+    /// Titolo Markdown: colore delle parole chiave in grassetto.
+    Heading,
+    Strong,
+    Emphasis,
+    Link,
 }
 
 impl Role {
@@ -31,12 +36,19 @@ impl Role {
             Role::Attribute => palette.attribute,
             Role::Muted => palette.muted,
             Role::Danger => palette.danger,
+            Role::Heading => palette.keyword,
+            Role::Strong | Role::Emphasis => palette.fg,
+            Role::Link => palette.string,
         }
     }
 
     /// I commenti in corsivo, come nella versione Tauri.
     pub fn italic(self) -> bool {
-        matches!(self, Role::Comment)
+        matches!(self, Role::Comment | Role::Emphasis)
+    }
+
+    pub fn bold(self) -> bool {
+        matches!(self, Role::Heading | Role::Strong)
     }
 }
 
@@ -118,11 +130,12 @@ static MARKDOWN: Language = Language {
     name: "Markdown",
     lexer: Some("markdown"),
     keywords: &[],
-    properties: &[],
+    // Tutta la riga del titolo nello stile del titolo, non solo i `#`.
+    properties: &[("lexer.markdown.header.eolfill", "1")],
+    // Come il tema CodeMirror della versione Tauri: titoli, grassetto, corsivo e link; elenchi, citazioni e codice restano testo.
     styles: &[
-        (2, Keyword), (3, Keyword), (4, Type), (5, Type), (6, Keyword), (7, Keyword), (8, Keyword), (9, Keyword), (10, Keyword),
-        (11, Keyword), (13, Number), (14, Number), (15, Comment), (16, Muted), (17, Muted), (18, String), (19, Function),
-        (20, Function), (21, Function), (22, Muted), (23, Muted), (24, Property),
+        (2, Strong), (3, Strong), (4, Emphasis), (5, Emphasis), (6, Heading), (7, Heading), (8, Heading), (9, Heading), (10, Heading),
+        (11, Heading), (18, Link),
     ],
 };
 const MARKUP_STYLES: &[(usize, Role)] = &[
@@ -286,6 +299,12 @@ pub fn apply_styles(sci: &Sci, language: &Language, palette: &Palette, font_frac
         sci.style(style, role.color(palette));
         if role.italic() {
             sci.call(SCI_STYLESETITALIC, style, 1);
+        }
+        if role.bold() {
+            sci.call(SCI_STYLESETBOLD, style, 1);
+        }
+        if role == Role::Link {
+            sci.call(SCI_STYLESETUNDERLINE, style, 1);
         }
     }
     let width = sci.call_str(SCI_TEXTWIDTH, STYLE_LINENUMBER, "_99999");

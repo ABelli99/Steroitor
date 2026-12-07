@@ -12,24 +12,28 @@ use windows_sys::Win32::Foundation::{FILETIME, HINSTANCE, HWND, POINT, RECT, SYS
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
 use windows_sys::Win32::UI::Controls::SetWindowTheme;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetFocus;
+use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 use crate::dialogs::wide;
-use crate::list::{List, RowPaint};
-use crate::paint::{fill, frame, text, text_width};
+use crate::list::{List, RowPaint, EMPTY};
+use crate::paint::{fill, frame, round_rect, text, text_width};
 use crate::sci::*;
 use crate::terminal::Terminal;
 use crate::theme::Palette;
 
 pub const HEADER: i32 = 28;
 const REPO_ROW: i32 = 30;
-const FILTER_ROW: i32 = 32;
+const FILTER_ROW: i32 = 31;
+const FILTER_WIDTH: i32 = 150;
+const FILTER_HEIGHT: i32 = 22;
 const BRANCHES_WIDTH: i32 = 180;
 const DETAILS_WIDTH: i32 = 320;
-const MESSAGE_HEIGHT: i32 = 90;
-const BUTTON_ROW: i32 = 40;
+const MESSAGE_HEIGHT: i32 = 64;
+const BUTTON_ROW: i32 = 36;
 const LIST_HEADER: i32 = 28;
-const LANE: i32 = 14;
+const LANE: i32 = 12;
 const CHECKBOX: i32 = 14;
 const SCI_SETREADONLY: u32 = 2171;
 const SCI_SETUNDOCOLLECTION: u32 = 2012;
@@ -208,18 +212,30 @@ fn rgb(hex: u32) -> u32 {
     ((hex & 0xFF) << 16) | (hex & 0xFF00) | ((hex >> 16) & 0xFF)
 }
 
-/// Data e ora locali di un timestamp Unix, come `14/11/2026 12:30`.
-pub fn local_time(timestamp: i64) -> String {
+fn local_system_time(timestamp: i64) -> Option<SYSTEMTIME> {
     let ticks = (timestamp.max(0) as u64) * 10_000_000 + 116_444_736_000_000_000;
     let file_time = FILETIME { dwLowDateTime: ticks as u32, dwHighDateTime: (ticks >> 32) as u32 };
     // SAFETY: strutture locali inizializzate; fuso orario corrente del sistema.
     unsafe {
         let (mut utc, mut local): (SYSTEMTIME, SYSTEMTIME) = (std::mem::zeroed(), std::mem::zeroed());
         if FileTimeToSystemTime(&file_time, &mut utc) == 0 || SystemTimeToTzSpecificLocalTime(std::ptr::null(), &utc, &mut local) == 0 {
-            return String::new();
+            return None;
         }
-        format!("{:02}/{:02}/{} {:02}:{:02}", local.wDay, local.wMonth, local.wYear, local.wHour, local.wMinute)
+        Some(local)
     }
+}
+
+/// Data e ora locali di un timestamp Unix, come `14/11/2026 12:30`.
+pub fn local_time(timestamp: i64) -> String {
+    local_system_time(timestamp).map_or_else(String::new, |local| format!("{:02}/{:02}/{} {:02}:{:02}", local.wDay, local.wMonth, local.wYear, local.wHour, local.wMinute))
+}
+
+/// Data e ora come `toLocaleString("it-IT", { dateStyle: "medium", timeStyle: "short" })` della versione Tauri: `14 nov 2026, 12:30`.
+pub fn absolute_time(timestamp: i64) -> String {
+    const MONTHS: [&str; 12] = ["gen", "feb", "mar", "apr", "mag", "giu", "lug", "ago", "set", "ott", "nov", "dic"];
+    local_system_time(timestamp).map_or_else(String::new, |local| {
+        format!("{} {} {}, {:02}:{:02}", local.wDay, MONTHS[usize::from(local.wMonth.clamp(1, 12)) - 1], local.wYear, local.wHour, local.wMinute)
+    })
 }
 
 /// Ora locale (ore:minuti:secondi) di un istante in millisecondi dall'epoca Unix.
@@ -392,18 +408,17 @@ impl Panel {
         };
         let console = child(&scintilla, WS_CHILD);
         let preview = [child(&scintilla, WS_CHILD), child(&scintilla, WS_CHILD)];
-        let message = child(&edit, WS_CHILD | WS_VSCROLL | WS_TABSTOP | (ES_MULTILINE | ES_WANTRETURN | ES_AUTOVSCROLL) as u32);
+        let message = child(&edit, WS_CHILD | WS_TABSTOP | (ES_MULTILINE | ES_WANTRETURN | ES_AUTOVSCROLL) as u32);
         let filters = ["Testo nel messaggio", "Autore", "Path (es. src/)"].map(|cue| {
-            let field = child(&edit, WS_CHILD | WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL as u32);
+            let field = child(&edit, WS_CHILD | WS_TABSTOP | ES_AUTOHSCROLL as u32);
             let cue = wide(cue);
             // SAFETY: campo appena creato; il testo vive per la chiamata.
             unsafe { SendMessageW(field, 0x1501, 1, cue.as_ptr() as isize) };
             field
         });
-        let cue = wide("Messaggio di commit (Ctrl+Invio per committare)");
-        // SAFETY: controlli appena creati; i testi vivono per le chiamate.
+        // SAFETY: controlli appena creati; il subclass vive quanto il campo.
         unsafe {
-            SendMessageW(message, 0x1501, 1, cue.as_ptr() as isize);
+            SetWindowSubclass(message, Some(message_proc), 1, palette.muted as usize);
             if palette.dark {
                 let theme = wide("DarkMode_Explorer");
                 for control in [console, preview[0], preview[1], message] {
@@ -419,9 +434,10 @@ impl Panel {
         {
             let sci = &console;
             sci.call_str(SCI_STYLESETFONT, STYLE_DEFAULT, "Cascadia Mono");
-            sci.call(SCI_STYLESETSIZEFRACTIONAL, STYLE_DEFAULT, 975);
+            sci.call(SCI_STYLESETSIZEFRACTIONAL, STYLE_DEFAULT, 900);
+            sci.call(SCI_SETWRAPMODE, 1, 0);
             sci.call(SCI_STYLESETFORE, STYLE_DEFAULT, palette.fg as isize);
-            sci.call(SCI_STYLESETBACK, STYLE_DEFAULT, palette.editor as isize);
+            sci.call(SCI_STYLESETBACK, STYLE_DEFAULT, palette.panel as isize);
             sci.call(SCI_STYLECLEARALL, 0, 0);
             sci.call(SCI_SETMARGINWIDTHN, 0, 0);
             sci.call(SCI_SETMARGINWIDTHN, 1, 0);
@@ -432,7 +448,7 @@ impl Panel {
             sci.call(SCI_STYLESETFORE, STYLE_DANGER, palette.danger as isize);
             sci.call(SCI_STYLESETFORE, STYLE_MUTED, palette.muted as isize);
         }
-        let list = || List::create(parent, instance, palette.editor, palette.dark);
+        let list = || List::create(parent, instance, palette.panel, palette.dark);
         Panel {
             visible: Cell::new(false),
             tab: Cell::new(Tab::Console),
@@ -548,8 +564,27 @@ impl Panel {
         RECT { top: rect.top + scale(HEADER) + if repos { scale(REPO_ROW) } else { 0 }, ..rect }
     }
 
-    fn commit_split(body: &RECT) -> i32 {
-        body.left + ((body.right - body.left) * 45 / 100).max(320).min(body.right - body.left)
+    /// Colonna dei file larga `min(420px, 45%)` come nella versione Tauri.
+    fn commit_split(body: &RECT, scale: &impl Fn(i32) -> i32) -> i32 {
+        body.left + ((body.right - body.left) * 45 / 100).min(scale(420))
+    }
+
+    /// Caselle dei filtri del log (150 px, bordo arrotondato): il campo di testo sta dentro, la cornice la disegna `paint`.
+    fn filter_boxes(center: &RECT, scale: &impl Fn(i32) -> i32) -> [RECT; 3] {
+        [0, 1, 2].map(|index| {
+            let left = center.left + scale(8) + index * scale(FILTER_WIDTH + 6);
+            RECT { left, top: center.top + scale(4), right: left + scale(FILTER_WIDTH), bottom: center.top + scale(4 + FILTER_HEIGHT) }
+        })
+    }
+
+    /// Riquadro del messaggio di commit (64 px, 6 px sopra e 8 ai lati) e pulsanti sotto.
+    fn message_box(left: &RECT, scale: &impl Fn(i32) -> i32) -> RECT {
+        let bottom = left.bottom - scale(BUTTON_ROW);
+        RECT { left: left.left + scale(8), top: bottom - scale(MESSAGE_HEIGHT), right: left.right - scale(8), bottom }
+    }
+
+    fn inset(rect: &RECT, x: i32, y: i32) -> RECT {
+        RECT { left: rect.left + x, top: rect.top + y, right: rect.right - x, bottom: rect.bottom - y }
     }
 
     /// Posiziona i controlli della tab attiva in `rect` (pixel reali, intestazione compresa) e nasconde gli altri.
@@ -582,21 +617,19 @@ impl Panel {
         let center = RECT { left: body.left + scale(BRANCHES_WIDTH), right: if details { body.right - scale(DETAILS_WIDTH) } else { body.right }, ..body };
         place(self.branches.hwnd, git, RECT { right: center.left - 1, ..body });
         place(self.details.hwnd, details, RECT { left: center.right + 1, ..body });
-        let field = (center.right - center.left - scale(16)) / 3 - scale(6);
-        for (index, edit) in [self.filter_text, self.filter_author, self.filter_path].into_iter().enumerate() {
-            let left = center.left + scale(8) + index as i32 * (field.min(scale(220)) + scale(6));
-            place(edit, git, RECT { left, top: center.top + scale(4), right: left + field.min(scale(220)), bottom: center.top + scale(FILTER_ROW) - scale(4) });
+        for (edit, area) in [self.filter_text, self.filter_author, self.filter_path].into_iter().zip(Self::filter_boxes(&center, &scale)) {
+            place(edit, git, Self::inset(&area, scale(6), scale(3)));
         }
         place(self.log.hwnd, git, RECT { top: center.top + scale(FILTER_ROW), ..center });
 
         let commit = visible && tab == Tab::Commit && repo;
-        let split = Self::commit_split(&body);
+        let split = Self::commit_split(&body, &scale);
         let left = RECT { right: split - 1, ..body };
         let operation = self.operation.borrow().is_some();
-        let actions_top = left.bottom - scale(BUTTON_ROW);
-        let message_top = if operation { actions_top - scale(28) } else { actions_top - scale(MESSAGE_HEIGHT) };
-        place(self.files.hwnd, commit, RECT { top: left.top + scale(LIST_HEADER), bottom: message_top - scale(4), ..left });
-        place(self.message, commit && !operation, RECT { left: left.left + scale(8), top: message_top, right: left.right - scale(8), bottom: actions_top });
+        let message = Self::message_box(&left, &scale);
+        let list_bottom = if operation { left.bottom - scale(BUTTON_ROW) - scale(28) } else { message.top - scale(6) };
+        place(self.files.hwnd, commit, RECT { top: left.top + scale(LIST_HEADER), bottom: list_bottom, ..left });
+        place(self.message, commit && !operation, Self::inset(&message, scale(8), scale(6)));
         let pane_top = body.top + scale(LIST_HEADER);
         let middle = (split + 1 + body.right) / 2;
         place(self.preview[0].hwnd, commit, RECT { left: split + 1, top: pane_top, right: middle - 1, ..body });
@@ -605,10 +638,10 @@ impl Panel {
 
     unsafe fn button(dc: HDC, palette: &Palette, area: RECT, label: &str, primary: bool, enabled: bool) {
         if primary && enabled {
-            fill(dc, &area, palette.accent);
-            text(dc, label, &area, palette.editor, DT_CENTER);
+            round_rect(dc, &area, Some(palette.accent), None, 4);
+            text(dc, label, &area, 0xFFFFFF, DT_CENTER);
         } else {
-            frame(dc, &area, palette.border);
+            round_rect(dc, &area, None, Some(palette.border), 4);
             text(dc, label, &area, if enabled { palette.fg } else { palette.muted }, DT_CENTER);
         }
     }
@@ -624,26 +657,27 @@ impl Panel {
     }
 
     /// Da chiuso resta solo l'intestazione, così le tab si possono sempre cliccare.
-    pub unsafe fn paint(&self, dc: HDC, rect: RECT, palette: &Palette, scale: impl Fn(i32) -> i32) {
+    pub unsafe fn paint(&self, dc: HDC, rect: RECT, palette: &Palette, fonts: &Fonts, scale: impl Fn(i32) -> i32) {
         let visible = self.visible.get();
         let header = RECT { bottom: rect.top + scale(HEADER), ..rect };
         fill(dc, &rect, palette.panel);
         fill(dc, &RECT { bottom: rect.top + 1, ..rect }, palette.border);
         fill(dc, &RECT { top: header.bottom - 1, ..header }, palette.border);
-        let mut left = rect.left + scale(4);
+        let mut left = rect.left + scale(6);
         let mut tabs = Vec::new();
         for (label, tab) in [("Console", Tab::Console), ("Git", Tab::Git), ("Commit", Tab::Commit)] {
-            let width = text_width(dc, label) + scale(24);
+            let width = text_width(dc, label) + scale(16);
             let area = RECT { left, top: header.top, right: left + width, bottom: header.bottom };
             let active = visible && tab == self.tab.get();
             if active {
-                fill(dc, &RECT { top: area.bottom - scale(2), ..area }, palette.accent);
+                fill(dc, &RECT { top: area.bottom - scale(5), bottom: area.bottom - scale(3), ..area }, palette.accent);
             }
             text(dc, label, &area, if active { palette.accent } else { palette.fg }, DT_CENTER);
             tabs.push((area, tab));
-            left += width;
+            left += width + scale(2);
         }
         *self.tabs.borrow_mut() = tabs;
+        SelectObject(dc, fonts.text);
         let mut console_tabs = Vec::new();
         let mut console_buttons = Vec::new();
         if visible && self.tab.get() == Tab::Console {
@@ -765,14 +799,19 @@ impl Panel {
             if details {
                 fill(dc, &RECT { left: center.right, right: center.right + 1, ..body }, palette.border);
             }
+            let boxes = Self::filter_boxes(&center, &scale);
+            for (area, edit) in boxes.iter().zip([self.filter_text, self.filter_author, self.filter_path]) {
+                round_rect(dc, area, Some(palette.editor), Some(if GetFocus() == edit { palette.accent } else { palette.border }), scale(3));
+            }
+            fill(dc, &RECT { left: center.left, top: center.top + scale(FILTER_ROW) - 1, right: center.right, bottom: center.top + scale(FILTER_ROW) }, palette.border);
             if self.graph_hidden.get() {
-                let field = (center.right - center.left - scale(16)) / 3 - scale(6);
-                let note_left = center.left + scale(8) + 3 * (field.min(scale(220)) + scale(6));
-                text(dc, "grafo nascosto con i filtri", &RECT { left: note_left, top: center.top, right: center.right - scale(8), bottom: center.top + scale(FILTER_ROW) }, palette.muted, DT_LEFT | DT_END_ELLIPSIS);
+                let note_left = boxes[2].right + scale(6);
+                text(dc, "grafo nascosto con i filtri", &RECT { left: note_left, top: center.top, right: center.right - scale(8), bottom: center.top + scale(FILTER_ROW) - 1 }, palette.muted, DT_LEFT | DT_END_ELLIPSIS);
             }
         } else {
-            let split = Self::commit_split(&body);
+            let split = Self::commit_split(&body, &scale);
             fill(dc, &RECT { left: split - 1, right: split, ..body }, palette.border);
+            fill(dc, &RECT { top: body.top + scale(LIST_HEADER) - 1, bottom: body.top + scale(LIST_HEADER), ..body }, palette.border);
             let changes = self.changes.borrow();
             let staged = changes.iter().filter(|file| file.staged).count();
             let all = !changes.is_empty() && changes.iter().all(|file| file.staged && !file.unstaged);
@@ -782,13 +821,17 @@ impl Panel {
             let check = RECT { left: header_row.left + scale(8), top: middle - size / 2, right: header_row.left + scale(8) + size, bottom: middle + size / 2 };
             Self::checkbox(dc, palette, check, all, staged > 0);
             let label = format!("Modifiche ({}) · {staged} in stage", changes.len());
-            text(dc, &label, &RECT { left: check.right + scale(8), ..header_row }, palette.fg, DT_LEFT | DT_END_ELLIPSIS);
+            text(dc, &label, &RECT { left: check.right + scale(6), ..header_row }, palette.muted, DT_LEFT | DT_END_ELLIPSIS);
             buttons.push((RECT { left: check.left, right: check.right + scale(8) + text_width(dc, &label), ..header_row }, Button::StageAll));
 
             let row = RECT { top: body.bottom - scale(BUTTON_ROW), right: split - 1, ..body };
             let mut left = row.left + scale(8);
             let message = crate::find::window_text(self.message);
             let operation = self.operation.borrow().clone();
+            if operation.is_none() {
+                let area = Self::message_box(&RECT { right: split - 1, ..body }, &scale);
+                round_rect(dc, &area, Some(palette.editor), Some(if GetFocus() == self.message { palette.accent } else { palette.border }), scale(4));
+            }
             let mut entries: Vec<(String, Button, bool, bool)> = Vec::new();
             if let Some(operation) = &operation {
                 let banner = RECT { top: row.top - scale(28), bottom: row.top, ..row };
@@ -804,19 +847,19 @@ impl Panel {
                 }
             }
             for (label, button, primary, enabled) in entries {
-                let width = text_width(dc, &label) + scale(24);
+                let width = text_width(dc, &label) + scale(22);
                 let area = RECT { left, top: row.top + scale(6), right: left + width, bottom: row.bottom - scale(6) };
                 Self::button(dc, palette, area, &label, primary, enabled);
                 if enabled {
                     buttons.push((area, button));
                 }
-                left += width + scale(8);
+                left += width + scale(4);
             }
             if operation.is_none() {
                 let check = RECT { left: left + scale(4), top: (row.top + row.bottom) / 2 - size / 2, right: left + scale(4) + size, bottom: (row.top + row.bottom) / 2 + size / 2 };
                 Self::checkbox(dc, palette, check, self.amend.get(), false);
                 let label_area = RECT { left: check.right + scale(6), right: check.right + scale(6) + text_width(dc, "Amend"), ..row };
-                text(dc, "Amend", &label_area, palette.fg, DT_LEFT);
+                text(dc, "Amend", &label_area, palette.muted, DT_LEFT);
                 buttons.push((RECT { left: check.left, right: label_area.right, ..row }, Button::Amend));
             }
 
@@ -825,9 +868,9 @@ impl Panel {
                 Some(path) => {
                     let label = "Apri nell'editor";
                     let area = RECT { left: preview_header.right - text_width(dc, label) - scale(20), top: preview_header.top + scale(3), bottom: preview_header.bottom - scale(3), ..preview_header };
-                    Self::button(dc, palette, area, label, false, true);
+                    text(dc, label, &area, palette.accent, DT_CENTER);
                     buttons.push((area, Button::OpenInEditor));
-                    text(dc, path, &RECT { right: area.left - scale(8), ..preview_header }, palette.fg, DT_LEFT | DT_PATH_ELLIPSIS);
+                    text(dc, path, &RECT { right: area.left - scale(8), ..preview_header }, palette.muted, DT_LEFT | DT_PATH_ELLIPSIS);
                 }
                 None => text(dc, "Seleziona un file per vedere le modifiche.", &preview_header, palette.muted, DT_LEFT),
             }
@@ -941,7 +984,7 @@ impl Panel {
         rows.extend(commit.body.trim_end().lines().map(|line| DetailRow::Body(line.to_string())));
         rows.push(DetailRow::Field("Commit", commit.hash.clone()));
         rows.push(DetailRow::Field("Autore", format!("{} <{}>", commit.author, commit.email)));
-        rows.push(DetailRow::Field("Data", local_time(commit.timestamp)));
+        rows.push(DetailRow::Field("Data", absolute_time(commit.timestamp)));
         if !commit.parents.is_empty() {
             let parents = commit.parents.iter().map(|parent| parent.get(..7).unwrap_or(parent)).collect::<Vec<_>>().join(", ");
             rows.push(DetailRow::Field(if commit.parents.len() > 1 { "Parent (merge)" } else { "Parent" }, parents));
@@ -1031,61 +1074,72 @@ impl Panel {
         log_text(&self.command_log.borrow(), self.show_background.get()).0
     }
 
-    unsafe fn row_start(row: &RowPaint, palette: &Palette, font: HFONT) {
-        SelectObject(row.dc, font);
+    unsafe fn row_start(row: &RowPaint, palette: &Palette, fonts: &Fonts) {
+        SelectObject(row.dc, fonts.text);
         SetBkMode(row.dc, TRANSPARENT as i32);
         if row.selected {
             fill(row.dc, &row.rect, if row.focused { palette.selection } else { palette.active_line });
         }
     }
 
-    pub unsafe fn paint_branch_row(&self, row: &RowPaint, palette: &Palette, font: HFONT, scale: impl Fn(i32) -> i32) {
+    /// Come la colonna dei branch della versione Tauri: titoli in maiuscoletto, rientro di 12 px per livello,
+    /// "● " davanti al branch corrente e lo sfondo della selezione sul riferimento mostrato nel log.
+    pub unsafe fn paint_branch_row(&self, row: &RowPaint, palette: &Palette, fonts: &Fonts, scale: impl Fn(i32) -> i32) {
         let rows = self.branch_rows.borrow();
         let Some(entry) = rows.get(row.index) else { return };
         let dc = row.dc;
-        Self::row_start(row, palette, font);
+        Self::row_start(row, palette, fonts);
         let reference = self.reference.borrow();
         let rect = row.rect;
-        let indent = |depth: usize| rect.left + scale(8) + depth as i32 * scale(12);
+        let button = RECT { left: rect.left + scale(4), right: rect.right - scale(4), ..rect };
+        let indent = |depth: usize| RECT { left: rect.left + scale(12) + depth as i32 * scale(12), right: rect.right - scale(8), ..rect };
+        let active = match entry {
+            BranchRow::All => reference.is_none(),
+            BranchRow::Branch { index, .. } => self.branch_list.borrow().get(*index).is_some_and(|branch| reference.as_deref() == Some(branch.name.as_str())),
+            _ => false,
+        };
+        if active && !row.selected {
+            round_rect(dc, &button, Some(palette.selection), None, scale(4));
+        }
         match entry {
-            BranchRow::All => {
-                if reference.is_none() && !row.selected {
-                    fill(dc, &rect, palette.active_line);
-                }
-                text(dc, "Tutti i branch", &RECT { left: rect.left + scale(8), ..rect }, if reference.is_none() { palette.accent } else { palette.fg }, DT_LEFT);
+            BranchRow::All => text(dc, "Tutti i branch", &indent(0), palette.fg, DT_LEFT),
+            BranchRow::Header(title) => {
+                SelectObject(dc, fonts.section);
+                text(dc, &title.to_uppercase(), &RECT { top: rect.bottom - scale(18), ..indent(0) }, palette.muted, DT_LEFT);
             }
-            BranchRow::Header(title) => text(dc, title, &RECT { left: rect.left + scale(8), ..rect }, palette.muted, DT_LEFT),
             BranchRow::Folder { key, name, depth } => {
                 let open = !self.collapsed.borrow().contains(key);
-                text(dc, &format!("{} {name}", if open { "▾" } else { "▸" }), &RECT { left: indent(*depth), ..rect }, palette.muted, DT_LEFT | DT_END_ELLIPSIS);
+                text(dc, &format!("{} {name}", if open { "⌄" } else { "›" }), &indent(*depth), palette.muted, DT_LEFT | DT_END_ELLIPSIS);
             }
             BranchRow::Branch { index, name, depth } => {
-                let branches = self.branch_list.borrow();
-                let current = branches.get(*index).is_some_and(|branch| branch.current);
-                let full = branches.get(*index).map(|branch| branch.name.as_str());
-                if reference.as_deref() == full && full.is_some() && !row.selected {
-                    fill(dc, &rect, palette.active_line);
+                let current = self.branch_list.borrow().get(*index).is_some_and(|branch| branch.current);
+                let mut area = indent(*depth);
+                if current {
+                    text(dc, "● ", &area, palette.accent, DT_LEFT);
+                    area.left += text_width(dc, "● ");
                 }
-                text(dc, name, &RECT { left: indent(*depth) + scale(12), ..rect }, if current { palette.accent } else { palette.fg }, DT_LEFT | DT_END_ELLIPSIS);
+                text(dc, name, &area, palette.fg, DT_LEFT | DT_END_ELLIPSIS);
             }
         }
     }
 
-    pub unsafe fn paint_log_row(&self, row: &RowPaint, palette: &Palette, font: HFONT, scale: impl Fn(i32) -> i32) {
+    /// Colonne della versione Tauri: grafo (12 px per corsia), hash di 64 px, messaggio con i ref, autore di 140 px,
+    /// data di 110 px, 10 px tra le colonne e 8 px ai lati.
+    pub unsafe fn paint_log_row(&self, row: &RowPaint, palette: &Palette, fonts: &Fonts, scale: impl Fn(i32) -> i32) {
         let commits = self.commits.borrow();
         let graph = self.graph.borrow();
         let (Some(commit), Some(layout)) = (commits.get(row.index), graph.get(row.index)) else { return };
         let dc = row.dc;
-        Self::row_start(row, palette, font);
+        Self::row_start(row, palette, fonts);
         let rect = row.rect;
         let lane = scale(LANE);
         let middle = (rect.top + rect.bottom) / 2;
-        let hidden = self.graph_hidden.get();
-        let mut left = rect.left + scale(6);
-        if !hidden {
-            let x = |lane_index: usize| rect.left + scale(6) + lane_index as i32 * lane + lane / 2;
+        let gap = scale(10);
+        let mut left = rect.left + scale(8);
+        if !self.graph_hidden.get() {
+            let x = |lane_index: usize| left + lane_index as i32 * lane + lane / 2;
             for segment in &layout.segments {
-                let pen = CreatePen(PS_SOLID, scale(2).max(1), rgb(LANE_COLORS[segment.color % LANE_COLORS.len()]));
+                let pen = CreatePen(PS_SOLID, (scale(3) / 2).max(1), rgb(LANE_COLORS[segment.color % LANE_COLORS.len()]));
                 let previous = SelectObject(dc, pen);
                 let (from_y, to_y) = match segment.half {
                     Half::Top => (rect.top, middle),
@@ -1100,79 +1154,101 @@ impl Panel {
             let brush = CreateSolidBrush(color);
             let pen = CreatePen(PS_SOLID, 1, color);
             let (old_brush, old_pen) = (SelectObject(dc, brush), SelectObject(dc, pen));
-            let radius = if commit.parents.len() > 1 { scale(4) } else { scale(4) * 7 / 8 };
+            let radius = if commit.parents.len() > 1 { scale(4) } else { scale(7) / 2 };
             let center = x(layout.lane);
             Ellipse(dc, center - radius, middle - radius, center + radius + 1, middle + radius + 1);
             SelectObject(dc, old_brush);
             SelectObject(dc, old_pen);
             DeleteObject(brush);
             DeleteObject(pen);
-            left += self.graph_width.get() as i32 * lane;
+            left += self.graph_width.get() as i32 * lane + gap;
         }
-        // Colonne come nella versione Tauri: hash, messaggio con i ref, autore, data relativa.
-        let date = RECT { left: rect.right - scale(110), right: rect.right - scale(8), ..rect };
-        let author = RECT { left: date.left - scale(146), right: date.left - scale(6), ..rect };
+        let date = RECT { left: rect.right - scale(8) - scale(110), right: rect.right - scale(8), ..rect };
+        let author = RECT { left: date.left - gap - scale(140), right: date.left - gap, ..rect };
         text(dc, &relative_time(commit.timestamp, now()), &date, palette.muted, DT_LEFT | DT_END_ELLIPSIS);
         text(dc, &commit.author, &author, palette.muted, DT_LEFT | DT_END_ELLIPSIS);
-        text(dc, &commit.short_hash, &RECT { left, right: left + scale(64), ..rect }, palette.muted, DT_LEFT);
-        left += scale(64);
-        let right = author.left - scale(8);
+        SelectObject(dc, fonts.mono);
+        text(dc, &commit.short_hash, &RECT { left, right: left + scale(64), ..rect }, palette.muted, DT_LEFT | DT_END_ELLIPSIS);
+        left += scale(64) + gap;
+        let right = author.left - gap;
+        SelectObject(dc, fonts.badge);
         for reference in &commit.refs {
             let (label, kind) = ref_label(reference);
-            let color = match kind {
-                RefKind::Head => palette.accent,
-                RefKind::Tag => palette.git_added,
-                RefKind::Branch => palette.muted,
+            let (border, color) = match kind {
+                RefKind::Head => (palette.accent, palette.accent),
+                RefKind::Tag => (palette.git_added, palette.git_added),
+                RefKind::Branch => (palette.border, palette.fg),
             };
-            let width = (text_width(dc, label) + scale(10)).min((right - left).max(0));
-            if width <= scale(10) {
+            let width = (text_width(dc, label) + scale(12)).min((right - left).max(0));
+            if width <= scale(12) {
                 break;
             }
-            let badge = RECT { left, top: rect.top + scale(3), right: left + width, bottom: rect.bottom - scale(3) };
-            frame(dc, &badge, color);
+            let badge = RECT { left, top: middle - scale(9), right: left + width, bottom: middle + scale(9) };
+            round_rect(dc, &badge, None, Some(border), scale(3));
             text(dc, label, &badge, color, DT_CENTER | DT_END_ELLIPSIS);
             left = badge.right + scale(4);
         }
+        SelectObject(dc, fonts.text);
         text(dc, &commit.subject, &RECT { left, right, ..rect }, palette.fg, DT_LEFT | DT_END_ELLIPSIS);
     }
 
-    pub unsafe fn paint_detail_row(&self, row: &RowPaint, palette: &Palette, font: HFONT, scale: impl Fn(i32) -> i32) {
+    /// Dettagli come nella versione Tauri: oggetto in grassetto, etichette in una colonna larga quanto la più lunga,
+    /// hash in monospazio, titolo dei file in maiuscoletto e lettera di stato in monospazio grassetto.
+    pub unsafe fn paint_detail_row(&self, row: &RowPaint, palette: &Palette, fonts: &Fonts, scale: impl Fn(i32) -> i32) {
         let rows = self.detail_rows.borrow();
         let Some(entry) = rows.get(row.index) else { return };
         let dc = row.dc;
-        Self::row_start(row, palette, font);
-        let rect = RECT { left: row.rect.left + scale(10), right: row.rect.right - scale(8), ..row.rect };
+        Self::row_start(row, palette, fonts);
+        let rect = RECT { left: row.rect.left + scale(12), right: row.rect.right - scale(12), ..row.rect };
         match entry {
-            DetailRow::Subject(subject) => text(dc, subject, &rect, palette.fg, DT_LEFT | DT_END_ELLIPSIS),
-            DetailRow::Body(line) => text(dc, line, &rect, palette.muted, DT_LEFT | DT_END_ELLIPSIS),
-            DetailRow::Field(label, value) => {
-                text(dc, label, &RECT { right: rect.left + scale(90), ..rect }, palette.muted, DT_LEFT);
-                text(dc, value, &RECT { left: rect.left + scale(94), ..rect }, palette.fg, DT_LEFT | DT_END_ELLIPSIS);
+            DetailRow::Subject(subject) => {
+                SelectObject(dc, fonts.bold);
+                text(dc, subject, &rect, palette.fg, DT_LEFT | DT_END_ELLIPSIS);
             }
-            DetailRow::Files(title) => text(dc, title, &rect, palette.accent, DT_LEFT),
+            DetailRow::Body(line) => text(dc, line, &rect, palette.fg, DT_LEFT | DT_END_ELLIPSIS),
+            DetailRow::Field(label, value) => {
+                let labels = rows.iter().filter_map(|row| if let DetailRow::Field(label, _) = row { Some(text_width(dc, label)) } else { None }).max().unwrap_or(0);
+                text(dc, label, &rect, palette.muted, DT_LEFT);
+                if matches!(*label, "Commit" | "Parent" | "Parent (merge)") {
+                    SelectObject(dc, fonts.mono);
+                }
+                text(dc, value, &RECT { left: rect.left + labels + scale(8), ..rect }, palette.fg, DT_LEFT | DT_END_ELLIPSIS);
+            }
+            DetailRow::Files(title) => {
+                SelectObject(dc, fonts.section);
+                text(dc, &title.to_uppercase(), &RECT { top: rect.bottom - scale(18), ..rect }, palette.muted, DT_LEFT);
+            }
             DetailRow::File(index) => {
                 let files = self.commit_files.borrow();
                 let Some(file) = files.get(*index) else { return };
                 let color = match file.status.as_str() {
                     "A" => palette.git_added,
-                    "D" => palette.git_ignored,
+                    "D" => palette.muted,
                     _ => palette.git_modified,
                 };
-                text(dc, &file.status, &RECT { right: rect.left + scale(14), ..rect }, color, DT_LEFT);
+                let left = rect.left + scale(4);
+                SelectObject(dc, fonts.mono_bold);
+                text(dc, &file.status, &RECT { left, right: left + scale(10), ..rect }, color, DT_LEFT);
+                SelectObject(dc, fonts.text);
                 let name = Path::new(&file.relative).file_name().map_or_else(|| file.relative.clone(), |name| name.to_string_lossy().into_owned());
-                let name_area = RECT { left: rect.left + scale(16), right: (rect.left + scale(16) + text_width(dc, &name)).min(rect.right), ..rect };
+                let name_area = RECT { left: left + scale(16), right: (left + scale(16) + text_width(dc, &name)).min(rect.right), ..rect };
                 text(dc, &name, &name_area, color, DT_LEFT | DT_END_ELLIPSIS);
                 let dir = Path::new(&file.relative).parent().map(|dir| dir.display().to_string()).unwrap_or_default();
-                text(dc, &dir, &RECT { left: name_area.right + scale(8), ..rect }, palette.muted, DT_LEFT | DT_PATH_ELLIPSIS);
+                text(dc, &dir, &RECT { left: name_area.right + scale(6), ..rect }, palette.muted, DT_LEFT | DT_PATH_ELLIPSIS);
             }
         }
     }
 
-    pub unsafe fn paint_file_row(&self, row: &RowPaint, palette: &Palette, font: HFONT, scale: impl Fn(i32) -> i32) {
+    pub unsafe fn paint_file_row(&self, row: &RowPaint, palette: &Palette, fonts: &Fonts, scale: impl Fn(i32) -> i32) {
         let changes = self.changes.borrow();
-        let Some(file) = changes.get(row.index) else { return };
         let dc = row.dc;
-        Self::row_start(row, palette, font);
+        Self::row_start(row, palette, fonts);
+        if row.index == EMPTY {
+            let area = RECT { left: row.rect.left + scale(8), top: row.rect.top + scale(8), right: row.rect.right - scale(8), bottom: row.rect.top + scale(24) };
+            text(dc, "Nessuna modifica.", &area, palette.muted, DT_LEFT);
+            return;
+        }
+        let Some(file) = changes.get(row.index) else { return };
         let rect = row.rect;
         let size = scale(CHECKBOX);
         let middle = (rect.top + rect.bottom) / 2;
@@ -1181,18 +1257,75 @@ impl Panel {
         let (letter, color) = match file.status {
             FileStatus::Added => ("A", palette.git_added),
             FileStatus::Modified => ("M", palette.git_modified),
-            FileStatus::Deleted => ("D", palette.git_ignored),
+            FileStatus::Deleted => ("D", palette.muted),
             FileStatus::Untracked => ("U", palette.git_untracked),
-            FileStatus::Conflict => ("C", palette.danger),
+            FileStatus::Conflict => ("C", palette.git_untracked),
             FileStatus::Ignored => ("I", palette.git_ignored),
         };
-        let left = checkbox.right + scale(8);
-        text(dc, letter, &RECT { left, right: left + scale(16), ..rect }, color, DT_LEFT);
+        let left = checkbox.right + scale(6);
+        SelectObject(dc, fonts.mono_bold);
+        text(dc, letter, &RECT { left, right: left + scale(10), ..rect }, color, DT_LEFT);
+        SelectObject(dc, fonts.text);
         let name = Path::new(&file.relative).file_name().map_or_else(|| file.relative.clone(), |name| name.to_string_lossy().into_owned());
-        let name_area = RECT { left: left + scale(20), right: (left + scale(20) + text_width(dc, &name)).min(rect.right - scale(8)), ..rect };
+        let name_area = RECT { left: left + scale(16), right: (left + scale(16) + text_width(dc, &name)).min(rect.right - scale(8)), ..rect };
         text(dc, &name, &name_area, color, DT_LEFT | DT_END_ELLIPSIS);
         let dir = Path::new(&file.relative).parent().map(|dir| dir.display().to_string()).unwrap_or_default();
-        text(dc, &dir, &RECT { left: name_area.right + scale(8), right: rect.right - scale(8), ..rect }, palette.muted, DT_LEFT | DT_PATH_ELLIPSIS);
+        text(dc, &dir, &RECT { left: name_area.right + scale(6), right: rect.right - scale(8), ..rect }, palette.muted, DT_LEFT | DT_PATH_ELLIPSIS);
+    }
+}
+
+/// Font del pannello inferiore: la versione Tauri usa 12 px nelle tab Git e Commit e nelle sotto-tab della Console.
+#[derive(Clone, Copy)]
+pub struct Fonts {
+    pub text: HFONT,
+    pub bold: HFONT,
+    pub mono: HFONT,
+    pub mono_bold: HFONT,
+    /// Titoli in maiuscoletto (11 px, semibold).
+    pub section: HFONT,
+    /// Ref nel log (11 px).
+    pub badge: HFONT,
+    /// Scorciatoie dell'editor vuoto (11 px, monospazio).
+    pub kbd: HFONT,
+    /// "Nessun file aperto" (15 px).
+    pub title: HFONT,
+}
+
+impl Fonts {
+    pub const NONE: Fonts = Fonts {
+        text: std::ptr::null_mut(),
+        bold: std::ptr::null_mut(),
+        mono: std::ptr::null_mut(),
+        mono_bold: std::ptr::null_mut(),
+        section: std::ptr::null_mut(),
+        badge: std::ptr::null_mut(),
+        kbd: std::ptr::null_mut(),
+        title: std::ptr::null_mut(),
+    };
+
+    pub unsafe fn create(scale: impl Fn(i32) -> i32) -> Fonts {
+        let font = |px: i32, weight: i32, face: &str| {
+            let face = wide(face);
+            CreateFontW(-scale(px), 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET as u32, 0, 0, CLEARTYPE_QUALITY as u32, 0, face.as_ptr())
+        };
+        Fonts {
+            text: font(12, 400, "Segoe UI"),
+            bold: font(12, 600, "Segoe UI"),
+            mono: font(12, 400, "Cascadia Mono"),
+            mono_bold: font(12, 700, "Cascadia Mono"),
+            section: font(11, 600, "Segoe UI"),
+            badge: font(11, 400, "Segoe UI"),
+            kbd: font(11, 400, "Cascadia Mono"),
+            title: font(15, 400, "Segoe UI"),
+        }
+    }
+
+    pub unsafe fn delete(&self) {
+        for font in [self.text, self.bold, self.mono, self.mono_bold, self.section, self.badge, self.kbd, self.title] {
+            if !font.is_null() {
+                DeleteObject(font);
+            }
+        }
     }
 }
 
@@ -1205,6 +1338,7 @@ mod tests {
         let formatted = local_time(1_700_000_000);
         assert_eq!(formatted.len(), "14/11/2023 22:13".len());
         assert!(formatted.contains("/11/2023"));
+        assert!(absolute_time(1_700_000_000).starts_with("14 nov 2023, ") || absolute_time(1_700_000_000).starts_with("15 nov 2023, "));
     }
 
     #[test]
@@ -1256,4 +1390,23 @@ mod tests {
         assert_eq!(names, ["*", "Locali", "0/feature/", "1/a", "1/b", "0/main", "Remoti", "0/origin/", "1/main"]);
         assert_eq!(branch_rows(&branches, &collapsed).len(), 6);
     }
+}
+
+/// Il campo multiriga di Windows non mostra il testo di aiuto (EM_SETCUEBANNER vale solo su una riga):
+/// lo scrive questo subclass quando il messaggio è vuoto, come il placeholder della textarea Tauri.
+unsafe extern "system" fn message_proc(hwnd: HWND, message: u32, wparam: usize, lparam: isize, _id: usize, muted: usize) -> isize {
+    let result = DefSubclassProc(hwnd, message, wparam, lparam);
+    if message == WM_PAINT && GetWindowTextLengthW(hwnd) == 0 {
+        let dc = GetDC(hwnd);
+        let previous = SelectObject(dc, SendMessageW(hwnd, WM_GETFONT, 0, 0) as HGDIOBJ);
+        SetBkMode(dc, TRANSPARENT as i32);
+        let mut area = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+        SendMessageW(hwnd, windows_sys::Win32::UI::Controls::EM_GETRECT, 0, &mut area as *mut RECT as isize);
+        let mut cue: Vec<u16> = "Messaggio di commit (Ctrl+Invio per committare)".encode_utf16().collect();
+        SetTextColor(dc, muted as u32);
+        DrawTextW(dc, cue.as_mut_ptr(), cue.len() as i32, &mut area, DT_LEFT | DT_TOP | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+        SelectObject(dc, previous);
+        ReleaseDC(hwnd, dc);
+    }
+    result
 }

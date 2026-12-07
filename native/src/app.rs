@@ -12,7 +12,7 @@ use windows_sys::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RE
 use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE};
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
-use windows_sys::Win32::UI::Controls::{SetWindowTheme, WM_MOUSELEAVE, TTTOOLINFOW, TTF_SUBCLASS, TTM_ADDTOOLW, TTM_NEWTOOLRECTW, TTM_POP, TTM_UPDATETIPTEXTW, TTS_ALWAYSTIP, TTS_NOPREFIX, CDDS_ITEMPREPAINT, CDDS_PREPAINT, CDRF_DODEFAULT, CDRF_NOTIFYITEMDRAW, NMHDR, NMTVCUSTOMDRAW, NM_CUSTOMDRAW};
+use windows_sys::Win32::UI::Controls::{SetWindowTheme, WM_MOUSELEAVE, TTTOOLINFOW, TTF_SUBCLASS, TTM_ADDTOOLW, TTM_NEWTOOLRECTW, TTM_POP, TTM_UPDATETIPTEXTW, TTS_ALWAYSTIP, TTS_NOPREFIX, CDDS_ITEMPREPAINT, CDDS_PREPAINT, CDIS_FOCUS, CDIS_SELECTED, CDRF_DODEFAULT, CDRF_NOTIFYITEMDRAW, NMHDR, NMTVCUSTOMDRAW, NM_CUSTOMDRAW};
 use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::Shell::{DragAcceptFiles, DragFinish, DragQueryFileW, HDROP};
@@ -34,7 +34,7 @@ use crate::git::{line_changes, repo_of, CommitRequest, Event, FileColors, Repo, 
 use crate::lang::{self, Language};
 use crate::minimap::{self, Minimap, WM_MINIMAP_LINE};
 use crate::list::{decode_event, ListEvent, RowPaint, WM_LIST_EVENT, WM_LIST_PAINT};
-use crate::paint::{fill, frame, text, text_width};
+use crate::paint::{fill, frame, round_rect, text, text_width};
 use crate::panel::{self, BranchEntry, BranchRow, ConsoleTarget, DetailRow, Panel, RepoTab, Tab};
 use crate::plugins::{self, Host};
 use crate::prompt::{prompt, prompt_selected, prompt_text};
@@ -135,7 +135,6 @@ const LOG_REWORD: usize = 11;
 const FILE_DIFF: usize = 1;
 const FILE_OPEN: usize = 2;
 const FILE_ROLLBACK: usize = 3;
-const LIST_ROW_HEIGHT: i32 = 24;
 const VCS_PULL: usize = 1;
 const VCS_PUSH: usize = 2;
 const VCS_FETCH: usize = 3;
@@ -279,6 +278,8 @@ pub struct App {
     wrap_rect: Cell<RECT>,
     app_icon: HICON,
     badge_font: Cell<HFONT>,
+    /// Font da 12 px del pannello inferiore e della status bar, come nella versione Tauri.
+    fonts: Cell<panel::Fonts>,
     eol_rect: Cell<RECT>,
     explorer_width: Cell<i32>,
     explorer_visible: Cell<bool>,
@@ -532,6 +533,7 @@ impl App {
             wrap_rect: Cell::new(RECT { left: 0, top: 0, right: 0, bottom: 0 }),
             app_icon: png_icon(include_bytes!("../../src-tauri/icons/32x32.png"), 32),
             badge_font: Cell::new(std::ptr::null_mut()),
+            fonts: Cell::new(panel::Fonts::NONE),
             eol_rect: Cell::new(RECT { left: 0, top: 0, right: 0, bottom: 0 }),
             explorer_width: Cell::new(session.explorer_width.unwrap_or(EXPLORER_WIDTH)),
             explorer_visible: Cell::new(session.explorer_visible.unwrap_or(true)),
@@ -623,17 +625,22 @@ impl App {
                 DeleteObject(old_header);
             }
             self.plugins.set_font(font);
-            for control in [self.panel.message, self.panel.filter_text, self.panel.filter_author, self.panel.filter_path] {
-                SendMessageW(control, WM_SETFONT, font as usize, 1);
+            let fonts = panel::Fonts::create(|value| self.scale(value));
+            self.fonts.replace(fonts).delete();
+            SendMessageW(self.panel.message, WM_SETFONT, fonts.mono as usize, 1);
+            for control in [self.panel.filter_text, self.panel.filter_author, self.panel.filter_path] {
+                SendMessageW(control, WM_SETFONT, fonts.text as usize, 1);
             }
-            for list in [&self.panel.branches, &self.panel.log, &self.panel.details, &self.panel.files] {
-                list.set_row_height(self.scale(LIST_ROW_HEIGHT));
+            // Altezze delle righe della versione Tauri: 22 px nel log, 20 nei branch, 18 nei dettagli e nei file da committare.
+            for (list, height) in [(&self.panel.log, 22), (&self.panel.branches, 20), (&self.panel.details, 18), (&self.panel.files, 18)] {
+                list.set_row_height(self.scale(height));
             }
             let badge = CreateFontW(-self.scale(BADGE_FONT_PX), 0, 0, 0, 600, 0, 0, 0, DEFAULT_CHARSET as u32, 0, 0, CLEARTYPE_QUALITY as u32, 0, face.as_ptr());
             let old_badge = self.badge_font.replace(badge);
             if !old_badge.is_null() {
                 DeleteObject(old_badge);
             }
+            crate::menu::set_style(&self.palette, font);
             let old = self.font.replace(font);
             if !old.is_null() {
                 DeleteObject(old);
@@ -702,7 +709,10 @@ impl App {
         let style = self.settings.borrow().editor;
         lang::apply_styles(&self.sci, language, &self.palette, style.font_size_fraction());
         self.minimap.show_document(self.sci.call(SCI_GETDOCPOINTER, 0, 0), language, &self.palette, self.wrap.get());
-        let (ascent, descent) = style.line_spacing(self.dpi());
+        self.sci.call(SCI_SETEXTRAASCENT, 0, 0);
+        self.sci.call(SCI_SETEXTRADESCENT, 0, 0);
+        let natural = self.sci.call(SCI_TEXTHEIGHT, 0, 0) as i32;
+        let (ascent, descent) = style.line_spacing(self.dpi(), natural);
         self.sci.call(SCI_SETEXTRAASCENT, ascent as usize, 0);
         self.sci.call(SCI_SETEXTRADESCENT, descent as usize, 0);
     }
@@ -1930,7 +1940,8 @@ impl App {
                 self.find.paint(dc, self.find_rect(), &self.palette, |value| self.scale(value));
             }
             if self.panel.visible.get() {
-                self.panel.paint(dc, self.panel_rect(), &self.palette, |value| self.scale(value));
+                self.panel.paint(dc, self.panel_rect(), &self.palette, &self.fonts.get(), |value| self.scale(value));
+                SelectObject(dc, self.font.get());
             }
             self.paint_ruler(dc);
             self.paint_status(dc);
@@ -2023,7 +2034,10 @@ impl App {
         }
         let title = root.as_deref().map_or_else(|| "EXPLORER".to_string(), |root| folder_name(Some(root)).to_uppercase());
         let previous = SelectObject(dc, self.header_font.get());
+        // letter-spacing: 0.05em della versione Tauri.
+        SetTextCharacterExtra(dc, (self.scale(HEADER_FONT_PX) * 5 + 50) / 100);
         text(dc, &title, &RECT { left: rect.left + self.scale(12), right: right - self.scale(4), ..rect }, palette.muted, DT_LEFT | DT_END_ELLIPSIS);
+        SetTextCharacterExtra(dc, 0);
         SelectObject(dc, previous);
         if root.is_none() {
             let body = RECT { top: rect.bottom, bottom: self.panel_rect().top, ..rect };
@@ -2092,12 +2106,14 @@ impl App {
             text(dc, &name, &label, if active { palette.fg } else { palette.muted }, DT_LEFT | DT_END_ELLIPSIS);
             let over_close = pointer.is_some_and(|(x, y)| contains(&close_rect, x, y));
             if over_close {
-                fill(dc, &close_rect, palette.hover);
+                round_rect(dc, &close_rect, Some(palette.hover), None, self.scale(4));
             }
+            // La × e il ● hanno il colore del nome, come nella versione Tauri.
+            let color = if active { palette.fg } else { palette.muted };
             if doc.dirty && !over_close {
-                text(dc, "●", &close_rect, palette.muted, DT_CENTER);
+                text(dc, "●", &close_rect, color, DT_CENTER);
             } else if hovered || active || doc.dirty {
-                text(dc, "×", &close_rect, palette.muted, DT_CENTER);
+                text(dc, "×", &close_rect, color, DT_CENTER);
             }
             rects.push((tab, close_rect));
             left += width;
@@ -2110,22 +2126,30 @@ impl App {
         let palette = &self.palette;
         let area = RECT { left: self.editor_left(), top: self.tabs_bottom(), right: self.client_rect().right, bottom: self.panel_rect().top.min(self.status_rect().top) };
         fill(dc, &area, palette.editor);
-        let (width, height, gap) = (self.scale(200), self.scale(28), self.scale(8));
-        let total = self.scale(24) + 2 * (height + gap);
+        // Come nella versione Tauri: titolo da 15 px e due pulsanti senza bordo larghi 200 px, scorciatoia in monospazio a destra.
+        let fonts = self.fonts.get();
+        let (width, height, gap) = (self.scale(200), self.scale(21), self.scale(8));
+        let title = self.scale(20);
+        let total = title + self.scale(4) + 2 * (gap + height);
         let left = (area.left + area.right - width) / 2;
         let mut top = (area.top + area.bottom - total) / 2;
-        text(dc, "Nessun file aperto", &RECT { left: area.left, top, right: area.right, bottom: top + self.scale(20) }, palette.muted, DT_CENTER);
-        top += self.scale(24) + gap;
+        let previous = SelectObject(dc, fonts.title);
+        text(dc, "Nessun file aperto", &RECT { left: area.left, top, right: area.right, bottom: top + title }, palette.muted, DT_CENTER);
+        top += title + self.scale(4) + gap;
         let pointer = self.pointer.get();
         for (label, key, button) in [("Nuovo file", "Ctrl+N", TopButton::New), ("Apri file", "Ctrl+O", TopButton::Open)] {
             let rect = RECT { left, top, right: left + width, bottom: top + height };
-            fill(dc, &rect, if pointer.is_some_and(|(x, y)| contains(&rect, x, y)) { palette.hover } else { palette.panel });
-            frame(dc, &rect, palette.border);
-            text(dc, label, &RECT { left: rect.left + self.scale(10), ..rect }, palette.fg, DT_LEFT);
-            text(dc, key, &RECT { right: rect.right - self.scale(10), ..rect }, palette.muted, DT_RIGHT);
+            if pointer.is_some_and(|(x, y)| contains(&rect, x, y)) {
+                round_rect(dc, &rect, Some(palette.hover), None, self.scale(4));
+            }
+            SelectObject(dc, self.font.get());
+            text(dc, label, &RECT { left: rect.left + self.scale(8), ..rect }, palette.muted, DT_LEFT);
+            SelectObject(dc, fonts.kbd);
+            text(dc, key, &RECT { right: rect.right - self.scale(8), ..rect }, palette.muted, DT_RIGHT);
             self.top_buttons.borrow_mut().push((rect, button));
             top += height + gap;
         }
+        SelectObject(dc, previous);
     }
 
     unsafe fn strip(dc: HDC, rect: RECT, palette: &Palette) {
@@ -2136,6 +2160,7 @@ impl App {
     unsafe fn paint_status(&self, dc: HDC) {
         let palette = &self.palette;
         let rect = self.status_rect();
+        SelectObject(dc, self.fonts.get().text);
         fill(dc, &rect, palette.panel);
         fill(dc, &RECT { bottom: rect.top + 1, ..rect }, palette.border);
         let padding = self.scale(8);
@@ -2424,87 +2449,80 @@ impl App {
         let file = self.active_path().filter(|path| repo_of(&self.repos.borrow(), path).is_some_and(|repo| repo.root == root));
         let selection = file.as_ref().and_then(|_| self.selected_lines());
         let locals: Vec<String> = branches.iter().filter(|(_, remote, _)| !remote).map(|(name, _, _)| name.clone()).collect();
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_secs() as i64);
-        // SAFETY: menu creato, mostrato e distrutto qui (DestroyMenu distrugge anche i sottomenu); le stringhe vivono per tutta la chiamata.
-        let command = unsafe {
-            let mut strings: Vec<Vec<u16>> = Vec::new();
-            let mut label = |text: &str| {
-                strings.push(wide(text));
-                strings.last().map_or(std::ptr::null(), |text| text.as_ptr())
-            };
-            let menu = CreatePopupMenu();
+        // Le voci della versione Tauri (vcsMenu.ts); stash e branch sostituiscono il menu con le loro voci.
+        let command = {
+            use crate::menu::Entry;
+            let mut entries = Vec::new();
             if let Some((name, conflicts)) = operation {
-                let title = format!("{}{} in corso · {conflicts} conflitti", name[..1].to_uppercase(), &name[1..]);
-                AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, label(&title));
-                AppendMenuW(menu, MF_STRING, VCS_CONTINUE, label(&format!("Continua {name}")));
-                AppendMenuW(menu, MF_STRING, VCS_ABORT, label(&format!("Annulla {name}…")));
-                AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
+                entries.push(Entry::Section(format!("{}{} in corso · {conflicts} conflitti", name[..1].to_uppercase(), &name[1..])));
+                entries.push(Entry::item(VCS_CONTINUE, format!("Continua {name}")));
+                entries.push(Entry::danger(VCS_ABORT, format!("Annulla {name}…")));
+                entries.push(Entry::Separator);
             }
-            AppendMenuW(menu, MF_STRING, VCS_PULL, label(&format!("Update\tCtrl+T · {}", if rebase { "Rebase" } else { "Merge" })));
-            AppendMenuW(menu, MF_STRING, VCS_COMMIT, label("Commit…\tCtrl+K"));
-            AppendMenuW(menu, MF_STRING, VCS_PUSH, label("Push…\tCtrl+Shift+K"));
-            AppendMenuW(menu, MF_STRING, VCS_FETCH, label("Fetch"));
+            entries.push(Entry::hinted(VCS_PULL, "Update", format!("Ctrl+T · {}", if rebase { "Rebase" } else { "Merge" })));
+            entries.push(Entry::hinted(VCS_COMMIT, "Commit…", "Ctrl+K"));
+            entries.push(Entry::hinted(VCS_PUSH, "Push…", "Ctrl+Shift+K"));
+            entries.push(Entry::item(VCS_FETCH, "Fetch"));
             if several {
-                AppendMenuW(menu, MF_STRING, VCS_FETCH_ALL, label("Fetch di tutti i repository"));
+                entries.push(Entry::item(VCS_FETCH_ALL, "Fetch di tutti i repository"));
             }
             if let Some(file) = &file {
-                AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
-                AppendMenuW(menu, MF_STRING, VCS_HISTORY, label(&format!("History di {}", folder_name(Some(file)))));
+                entries.push(Entry::Separator);
+                entries.push(Entry::item(VCS_HISTORY, format!("History di {}", folder_name(Some(file)))));
                 if let Some((first, last)) = selection {
-                    AppendMenuW(menu, MF_STRING, VCS_HISTORY_SELECTION, label(&format!("History della selezione (righe {first}–{last})")));
+                    entries.push(Entry::item(VCS_HISTORY_SELECTION, format!("History della selezione (righe {first}–{last})")));
                 }
             }
-            AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
-            AppendMenuW(menu, MF_STRING, VCS_NEW_BRANCH, label("Nuovo branch…"));
-            AppendMenuW(menu, MF_STRING, VCS_STASH_PUSH, label("Stash modifiche…"));
-            let stash_menu = CreatePopupMenu();
+            entries.push(Entry::Separator);
+            entries.push(Entry::item(VCS_NEW_BRANCH, "Nuovo branch…"));
+            entries.push(Entry::item(VCS_STASH_PUSH, "Stash modifiche…"));
+            let mut stash_entries = Vec::new();
             if stashes.is_empty() {
-                AppendMenuW(stash_menu, MF_STRING | MF_GRAYED, 0, label("Nessuno stash"));
+                stash_entries.push(Entry::Section("Nessuno stash".into()));
             }
             for (index, stash) in stashes.iter().enumerate() {
                 if index > 0 {
-                    AppendMenuW(stash_menu, MF_SEPARATOR, 0, std::ptr::null());
+                    stash_entries.push(Entry::Separator);
                 }
-                AppendMenuW(stash_menu, MF_STRING | MF_GRAYED, 0, label(&format!("{}\t{}", stash.message, crate::panel::relative_time(stash.timestamp, now))));
-                AppendMenuW(stash_menu, MF_STRING, VCS_STASH_POP + index, label("Pop (applica e rimuovi)"));
-                AppendMenuW(stash_menu, MF_STRING, VCS_STASH_DROP + index, label("Elimina…"));
+                stash_entries.push(Entry::Section(stash.message.clone()));
+                stash_entries.push(Entry::item(VCS_STASH_POP + index, "Pop (applica e rimuovi)"));
+                stash_entries.push(Entry::danger(VCS_STASH_DROP + index, "Elimina…"));
             }
-            AppendMenuW(menu, MF_POPUP, stash_menu as usize, label(&format!("Stash salvati ({})", stashes.len())));
-            AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
-            AppendMenuW(menu, MF_STRING, VCS_METHOD_MERGE, label(if rebase { "   Update con Merge" } else { "● Update con Merge" }));
-            AppendMenuW(menu, MF_STRING, VCS_METHOD_REBASE, label(if rebase { "● Update con Rebase" } else { "   Update con Rebase" }));
+            entries.push(Entry::Sub(format!("Stash salvati ({})", stashes.len()), stash_entries));
+            entries.push(Entry::Separator);
+            entries.push(Entry::item(VCS_METHOD_MERGE, if rebase { "Update con Merge" } else { "● Update con Merge" }));
+            entries.push(Entry::item(VCS_METHOD_REBASE, if rebase { "● Update con Rebase" } else { "Update con Rebase" }));
             for (title, remote) in [("Branch locali", false), ("Branch remoti", true)] {
-                let entries: Vec<usize> = branches
+                let indices: Vec<usize> = branches
                     .iter()
                     .enumerate()
                     .filter(|(_, (name, is_remote, _))| *is_remote == remote && (!remote || !locals.iter().any(|local| name.split_once('/').is_some_and(|(_, rest)| rest == local))))
                     .map(|(index, _)| index)
                     .collect();
-                if entries.is_empty() {
+                if indices.is_empty() {
                     continue;
                 }
-                AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
-                AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, label(title));
-                for index in entries {
+                entries.push(Entry::Separator);
+                entries.push(Entry::Section(title.into()));
+                for index in indices {
                     let (name, _, is_current) = &branches[index];
                     if *is_current {
-                        AppendMenuW(menu, MF_STRING, 0, label(&format!("● {name}\tcorrente")));
+                        entries.push(Entry::hinted(0, format!("● {name}"), "corrente"));
                         continue;
                     }
-                    let submenu = CreatePopupMenu();
-                    AppendMenuW(submenu, MF_STRING | MF_GRAYED, 0, label(name));
-                    AppendMenuW(submenu, MF_STRING, VCS_CHECKOUT + index, label("Checkout"));
-                    AppendMenuW(submenu, MF_STRING, VCS_MERGE + index, label(&format!("Merge in {current}")));
-                    AppendMenuW(submenu, MF_STRING, VCS_REBASE + index, label(&format!("Rebase {current} su {name}")));
-                    AppendMenuW(submenu, MF_STRING, VCS_BRANCH_FROM + index, label("Nuovo branch da qui…"));
-                    AppendMenuW(menu, MF_POPUP, submenu as usize, label(name));
+                    entries.push(Entry::Sub(
+                        name.clone(),
+                        vec![
+                            Entry::Section(name.clone()),
+                            Entry::item(VCS_CHECKOUT + index, "Checkout"),
+                            Entry::item(VCS_MERGE + index, format!("Merge in {current}")),
+                            Entry::item(VCS_REBASE + index, format!("Rebase {current} su {name}")),
+                            Entry::item(VCS_BRANCH_FROM + index, "Nuovo branch da qui…"),
+                        ],
+                    ));
                 }
             }
-            let mut point = POINT { x: 0, y: 0 };
-            GetCursorPos(&mut point);
-            let command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_BOTTOMALIGN | TPM_LEFTALIGN, point.x, point.y, 0, self.hwnd, std::ptr::null());
-            DestroyMenu(menu);
-            command as usize
+            crate::menu::show(self.hwnd, entries, true)
         };
         let branch = |offset: usize| branches.get(command.wrapping_sub(offset)).map(|(name, remote, _)| (name.clone(), *remote));
         let stash = |offset: usize| stashes.get(command.wrapping_sub(offset)).map(|stash| stash.name.clone());
@@ -2974,7 +2992,7 @@ impl App {
             (usize::MAX, reset.as_str()),
             (LOG_RESET_SOFT, "Soft (tiene le modifiche in stage)"),
             (LOG_RESET_MIXED, "Mixed (tiene le modifiche, fuori stage)"),
-            (LOG_RESET_HARD, "Hard (scarta tutto)…"),
+            (LOG_RESET_HARD | crate::menu::DANGER, "Hard (scarta tutto)…"),
         ];
         let short = hash.get(..7).unwrap_or(&hash).to_string();
         match popup_menu(self.hwnd, &entries) {
@@ -3794,6 +3812,12 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, 
                         if let Some(color) = app.git_color(draw.nmcd.lItemlParam) {
                             draw.clrText = color;
                         }
+                        // Selezione blu come nella versione Tauri (piena col focus): il tema la disegnerebbe grigia.
+                        if draw.nmcd.uItemState & CDIS_SELECTED != 0 {
+                            draw.nmcd.uItemState &= !(CDIS_SELECTED | CDIS_FOCUS);
+                            let focused = GetFocus() == app.explorer.hwnd();
+                            draw.clrTextBk = if focused { app.palette.selection } else { app.palette.selection_match };
+                        }
                         CDRF_DODEFAULT as LRESULT
                     }
                     _ => CDRF_DODEFAULT as LRESULT,
@@ -3818,6 +3842,10 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, 
                 SetTimer(hwnd, LOG_FILTER_TIMER, LOG_FILTER_DELAY_MS, None);
             }
             if lparam as HWND == app.panel.message && notification == EN_CHANGE {
+                InvalidateRect(hwnd, &app.panel_rect(), 0);
+            }
+            // Il bordo dei campi del pannello diventa del colore d'accento col focus, come nella versione Tauri.
+            if (lparam as HWND == app.panel.message || app.panel.is_filter(lparam as HWND)) && matches!(notification, EN_SETFOCUS | EN_KILLFOCUS) {
                 InvalidateRect(hwnd, &app.panel_rect(), 0);
             }
             if lparam as HWND == app.find.find && notification == EN_CHANGE {
@@ -3873,7 +3901,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, 
         }
         WM_LIST_PAINT => {
             let row = &*(lparam as *const RowPaint);
-            let (palette, font, scale) = (&app.palette, app.font.get(), |value| app.scale(value));
+            let (palette, font, scale) = (&app.palette, &app.fonts.get(), |value| app.scale(value));
             if row.list == app.panel.log.hwnd {
                 app.panel.paint_log_row(row, palette, font, scale);
             } else if row.list == app.panel.branches.hwnd {

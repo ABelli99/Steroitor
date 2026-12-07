@@ -156,3 +156,23 @@ pub fn clipboard_text(owner: HWND) -> Option<String> {
         text
     }
 }
+
+/// Font delle finestre disegnate dall'app: `WM_SETFONT` su una classe propria non viene ricordato da DefWindowProc,
+/// e `WM_GETFONT` darebbe il font di sistema (che sembra in grassetto). `forget_font` va chiamata prima di distruggerla.
+pub fn remember_font(hwnd: HWND, font: windows_sys::Win32::Graphics::Gdi::HFONT) {
+    let name = wide("SteroitorFont");
+    // SAFETY: finestra valida; la proprietà si toglie con `forget_font`.
+    unsafe { windows_sys::Win32::UI::WindowsAndMessaging::SetPropW(hwnd, name.as_ptr(), font) };
+}
+
+pub fn font_of(hwnd: HWND) -> windows_sys::Win32::Graphics::Gdi::HFONT {
+    let name = wide("SteroitorFont");
+    // SAFETY: lettura di una proprietà della finestra.
+    unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetPropW(hwnd, name.as_ptr()) }
+}
+
+pub fn forget_font(hwnd: HWND) {
+    let name = wide("SteroitorFont");
+    // SAFETY: vedi `remember_font`.
+    unsafe { windows_sys::Win32::UI::WindowsAndMessaging::RemovePropW(hwnd, name.as_ptr()) };
+}

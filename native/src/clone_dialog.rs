@@ -91,7 +91,7 @@ unsafe extern "system" fn clone_proc(hwnd: HWND, message: u32, wparam: WPARAM, l
                 let palette = &state.palette;
                 fill(dc, &client, palette.panel);
                 frame(dc, &client, palette.border);
-                let previous = SelectObject(dc, SendMessageW(hwnd, WM_GETFONT, 0, 0) as HFONT);
+                let previous = SelectObject(dc, crate::dialogs::font_of(hwnd));
                 SetBkMode(dc, TRANSPARENT as i32);
                 let row = |top: i32| RECT { left: s(16), top: s(top), right: client.right - s(16), bottom: s(top + 20) };
                 text(dc, "Clona repository", &row(12), palette.fg, DT_LEFT);
@@ -203,7 +203,7 @@ pub fn ask(owner: HWND, palette: &Palette, font: HFONT, parent: PathBuf) -> Opti
         ClientToScreen(owner, &mut origin);
         let width = s(WIDTH).min(client.right - s(32)).max(s(360));
         let hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, class_name.as_ptr(), std::ptr::null(), WS_POPUP, origin.x + (client.right - width) / 2, origin.y + client.bottom * 12 / 100, width, s(HEIGHT), owner, std::ptr::null_mut(), instance, std::ptr::null());
-        SendMessageW(hwnd, WM_SETFONT, font as usize, 0);
+        crate::dialogs::remember_font(hwnd, font);
         let edit_class = wide("EDIT");
         let face = wide("Cascadia Mono");
         let mono = CreateFontW(-s(12), 0, 0, 0, 400, 0, 0, 0, DEFAULT_CHARSET as u32, 0, 0, CLEARTYPE_QUALITY as u32, 0, face.as_ptr());
@@ -262,6 +262,7 @@ pub fn ask(owner: HWND, palette: &Palette, font: HFONT, parent: PathBuf) -> Opti
         let (url_text, dir_text) = (window_text(url).trim().to_string(), window_text(dir).trim().to_string());
         let state = STATE.with(|state| state.borrow_mut().take());
         EnableWindow(owner, 1);
+        crate::dialogs::forget_font(hwnd);
         DestroyWindow(hwnd);
         DeleteObject(mono);
         if let Some(state) = state {

@@ -13,6 +13,8 @@ use crate::dialogs::wide;
 pub const WM_LIST_PAINT: u32 = WM_APP + 10;
 pub const WM_LIST_EVENT: u32 = WM_APP + 11;
 const CLASS_NAME: &str = "SteroitorList";
+/// Indice di `RowPaint` quando la lista è vuota: il genitore può scriverci un messaggio (`rect` è tutta la lista).
+pub const EMPTY: usize = usize::MAX;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum ListEvent {
@@ -175,6 +177,10 @@ impl List {
         let focused = windows_sys::Win32::UI::Input::KeyboardAndMouse::GetFocus() == self.hwnd;
         let height = self.row_height.get();
         let (top, rows) = (self.top.get(), self.rows.get());
+        if rows == 0 {
+            let request = RowPaint { list: self.hwnd, dc, rect: client, index: EMPTY, selected: false, focused };
+            SendMessageW(parent, WM_LIST_PAINT, 0, &request as *const RowPaint as isize);
+        }
         for (offset, index) in (top..rows).enumerate().take(self.visible_rows() + 1) {
             let rect = RECT { left: 0, top: offset as i32 * height, right: client.right, bottom: (offset as i32 + 1) * height };
             let request = RowPaint { list: self.hwnd, dc, rect, index, selected: self.selected.get() == Some(index), focused };

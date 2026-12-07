@@ -356,7 +356,7 @@ impl Explorer {
         let mut entries = vec![(MENU_NEW_FILE, "Nuovo file…"), (MENU_NEW_FOLDER, "Nuova cartella…"), (0, "")];
         match &file {
             Some((path, is_dir)) => {
-                entries.extend([(MENU_RENAME, "Rinomina…"), (MENU_DELETE, "Elimina"), (0, ""), (MENU_REVEAL, "Mostra in Esplora risorse"), (MENU_COPY_PATH, "Copia percorso")]);
+                entries.extend([(MENU_RENAME, "Rinomina…"), (MENU_DELETE | crate::menu::DANGER, "Elimina"), (0, ""), (MENU_REVEAL, "Mostra in Esplora risorse"), (MENU_COPY_PATH, "Copia percorso")]);
                 if !is_dir && in_repo(path) {
                     entries.extend([(0, ""), (MENU_BLAME, "Annotate con Git Blame"), (MENU_HISTORY, "Mostra history")]);
                 }
@@ -417,27 +417,8 @@ impl Explorer {
     }
 }
 
-/// Menu contestuale alla posizione del mouse; restituisce l'id scelto, 0 se annullato.
+/// Menu contestuale alla posizione del mouse (`menu::from_pairs` dice come leggere le voci); l'id scelto, 0 se annullato.
 pub fn popup_menu(owner: HWND, entries: &[(usize, &str)]) -> usize {
-    // SAFETY: menu creato, mostrato e distrutto qui; le stringhe vivono per tutta la chiamata.
-    unsafe {
-        let menu = CreatePopupMenu();
-        let labels: Vec<Vec<u16>> = entries.iter().map(|(_, label)| wide(label)).collect();
-        for ((id, _), label) in entries.iter().zip(&labels) {
-            if *id == 0 {
-                AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
-            } else if *id == usize::MAX {
-                // Etichetta di sezione, come le voci disattivate dei menu della versione Tauri.
-                AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, label.as_ptr());
-            } else {
-                AppendMenuW(menu, MF_STRING, *id, label.as_ptr());
-            }
-        }
-        let mut point = POINT { x: 0, y: 0 };
-        GetCursorPos(&mut point);
-        let command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, point.x, point.y, 0, owner, std::ptr::null());
-        DestroyMenu(menu);
-        command as usize
-    }
+    crate::menu::show(owner, crate::menu::from_pairs(entries), false)
 }
 

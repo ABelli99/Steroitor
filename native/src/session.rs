@@ -203,9 +203,11 @@ impl EditorStyle {
         (self.font_size.clamp(6.0, 72.0) * 75.0).round() as isize
     }
 
-    /// Spazio in più sopra e sotto ogni riga (SCI_SETEXTRAASCENT/DESCENT) per l'interlinea, in pixel reali.
-    pub fn line_spacing(&self, dpi: i32) -> (i32, i32) {
-        let extra = ((self.line_height.clamp(1.0, 2.5) - 1.0) * self.font_size * f64::from(dpi) / 96.0).round() as i32;
+    /// Spazio in più sopra e sotto ogni riga (SCI_SETEXTRAASCENT/DESCENT) perché sia alta `font_size × line_height`
+    /// come il `line-height` CSS della versione Tauri; `natural` è l'altezza del font. Tutto in pixel reali.
+    pub fn line_spacing(&self, dpi: i32, natural: i32) -> (i32, i32) {
+        let target = (self.line_height.clamp(1.0, 2.5) * self.font_size * f64::from(dpi) / 96.0).round() as i32;
+        let extra = (target - natural).max(0);
         (extra / 2, extra - extra / 2)
     }
 }
@@ -246,8 +248,9 @@ mod tests {
     #[test]
     fn spreads_the_line_height_above_and_below() {
         let style = EditorStyle { font_size: 14.0, line_height: 1.5, ..EditorStyle::default() };
-        assert_eq!(style.line_spacing(96), (3, 4));
-        assert_eq!(EditorStyle { line_height: 1.0, ..style }.line_spacing(144), (0, 0));
+        assert_eq!(style.line_spacing(96, 19), (1, 1));
+        assert_eq!(style.line_spacing(144, 28), (2, 2));
+        assert_eq!(EditorStyle { line_height: 1.0, ..style }.line_spacing(144, 28), (0, 0));
     }
 
     #[test]

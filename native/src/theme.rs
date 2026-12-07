@@ -16,6 +16,8 @@ pub struct Palette {
     pub border: u32,
     pub accent: u32,
     pub selection: u32,
+    /// Selezione senza focus (`--selection-match` della versione Tauri, già fuso sullo sfondo del pannello).
+    pub selection_match: u32,
     pub active_line: u32,
     /// Sfondo al passaggio del mouse (`--hover` della versione Tauri).
     pub hover: u32,
@@ -44,6 +46,7 @@ const DARK: Palette = Palette {
     border: rgb(0x393b40),
     accent: rgb(0x5a9cf8),
     selection: rgb(0x214283),
+    selection_match: rgb(0x2e3c51),
     active_line: rgb(0x26272a),
     hover: rgb(0x2f3033),
     danger: rgb(0xef5350),
@@ -71,6 +74,7 @@ const LIGHT: Palette = Palette {
     border: rgb(0xdcdcdc),
     accent: rgb(0x2f6fdb),
     selection: rgb(0xcfe0fb),
+    selection_match: rgb(0xd9e3f3),
     active_line: rgb(0xf7f7f7),
     hover: rgb(0xe8e8e8),
     danger: rgb(0xc62828),
