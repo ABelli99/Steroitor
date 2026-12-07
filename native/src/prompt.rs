@@ -1,4 +1,4 @@
-//! Dialogo con un campo di testo, come il PromptDialog della versione Tauri: riquadro senza barra del titolo al 15%
+//! Dialogo con un campo di testo, come il PromptDialog della 1.x: riquadro senza barra del titolo al 15%
 //! dall'alto della finestra, titolo, campo con il bordo accent. Invio conferma, Esc annulla; nella variante su più
 //! righe Invio va a capo e Ctrl+Invio conferma.
 use std::cell::RefCell;

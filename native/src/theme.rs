@@ -1,4 +1,4 @@
-//! Colori dell'app (gli stessi di `src/app.css` della versione Tauri) e tema chiaro/scuro di sistema.
+//! Colori dell'app (gli stessi di `src/app.css` della 1.x) e tema chiaro/scuro di sistema.
 use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
 
 /// Colore in formato Win32/Scintilla (0x00BBGGRR) da 0xRRGGBB.
@@ -16,10 +16,10 @@ pub struct Palette {
     pub border: u32,
     pub accent: u32,
     pub selection: u32,
-    /// Selezione senza focus (`--selection-match` della versione Tauri, già fuso sullo sfondo del pannello).
+    /// Selezione senza focus (`--selection-match` della 1.x, già fuso sullo sfondo del pannello).
     pub selection_match: u32,
     pub active_line: u32,
-    /// Sfondo al passaggio del mouse (`--hover` della versione Tauri).
+    /// Sfondo al passaggio del mouse (`--hover` della 1.x).
     pub hover: u32,
     pub danger: u32,
     pub keyword: u32,

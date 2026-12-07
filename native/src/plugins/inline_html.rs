@@ -6,7 +6,7 @@ use std::ops::Range;
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Role {
     Tag,
-    /// `<`, `</`, `>`, `/>`: col colore del tag, come nella versione Tauri.
+    /// `<`, `</`, `>`, `/>`: col colore del tag, come nella 1.x.
     AngleBracket,
     Attribute,
     /// Binding di Angular: `[prop]`, `(event)`, `[(ngModel)]`, `*ngIf`, `#ref`.
@@ -280,7 +280,7 @@ fn is_binding(name: &[u8]) -> bool {
     matches!(name.first(), Some(b'[' | b'(' | b'*')) || name.starts_with(b"bind-") || name.starts_with(b"on-")
 }
 
-/// HTML di un template Angular nel tratto `range`, con binding, `{{ }}` e blocchi `@if`/`@for` come nella versione Tauri.
+/// HTML di un template Angular nel tratto `range`, con binding, `{{ }}` e blocchi `@if`/`@for` come nella 1.x.
 fn template_html(bytes: &[u8], range: Range<usize>, spans: &mut Vec<Span>) {
     let end = range.end;
     let mut index = range.start;
@@ -454,7 +454,7 @@ fn statement_at(bytes: &[u8], at: usize, end: usize, depth: usize) -> Statement 
     }
 }
 
-/// CSS di `styles` colorato come il CSS della versione Tauri: tag e classi nei selettori, proprietà, valori come
+/// CSS di `styles` colorato come il CSS della 1.x: tag e classi nei selettori, proprietà, valori come
 /// costanti, numeri, funzioni e at-rule come keyword.
 fn css(bytes: &[u8], range: Range<usize>, spans: &mut Vec<Span>) {
     let end = range.end;

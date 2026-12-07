@@ -32,7 +32,7 @@ pub unsafe fn text_width(dc: HDC, text: &str) -> i32 {
     size.cx
 }
 
-/// Rettangolo con gli angoli arrotondati (`border-radius` della versione Tauri); `None` lascia vuoto lo sfondo o il bordo.
+/// Rettangolo con gli angoli arrotondati (`border-radius` della 1.x); `None` lascia vuoto lo sfondo o il bordo.
 pub unsafe fn round_rect(dc: HDC, rect: &RECT, background: Option<u32>, border: Option<u32>, radius: i32) {
     let brush = background.map_or(GetStockObject(NULL_BRUSH), |color| CreateSolidBrush(color));
     let pen = border.or(background).map_or(GetStockObject(NULL_PEN), |color| CreatePen(PS_SOLID, 1, color));

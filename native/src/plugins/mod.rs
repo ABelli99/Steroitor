@@ -143,7 +143,7 @@ pub static PLUGINS: [Plugin; 7] = [
     },
 ];
 
-/// Le opzioni che usano il server del plugin. `typeCheck` è la stessa chiave della versione Tauri.
+/// Le opzioni che usano il server del plugin. `typeCheck` è la stessa chiave della 1.x.
 const SERVER_OPTIONS: [(&str, &str, &str); 3] = [
     ("completion", "Completamento", "Suggerimenti del language server mentre scrivi; Ctrl+Spazio li chiede."),
     ("typeCheck", "Type-check", "Errori e avvisi del language server sottolineati nel file aperto."),
@@ -831,7 +831,7 @@ impl Host {
         });
     }
 
-    /// Nei file JavaScript/TypeScript colora funzioni, tipi e proprietà come la versione Tauri (sempre) e, secondo le
+    /// Nei file JavaScript/TypeScript colora funzioni, tipi e proprietà come la 1.x (sempre) e, secondo le
     /// opzioni del plugin, il JSX e i template Angular come HTML, gli `styles` Angular come CSS.
     pub fn highlight(&self, sci: &Sci, settings: &Settings, path: Option<&Path>) {
         let length = sci.call(SCI_GETLENGTH, 0, 0);

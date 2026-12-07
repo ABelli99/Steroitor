@@ -1,4 +1,4 @@
-//! Ctrl+mouse nell'editor, come in IntelliJ e nella versione Tauri: il simbolo sotto il mouse diventa un link
+//! Ctrl+mouse nell'editor, come in IntelliJ e nella 1.x: il simbolo sotto il mouse diventa un link
 //! sottolineato e il clic porta alla dichiarazione. Il subclass gira gli eventi alla finestra principale, che sa
 //! cosa è navigabile; senza un simbolo il Ctrl+clic resta quello di Scintilla (un cursore in più).
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};

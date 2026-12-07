@@ -1,4 +1,4 @@
-//! Dialogo "Clona repository" come quello della versione Tauri: URL, cartella di destinazione (proposta da sola come
+//! Dialogo "Clona repository" come quello della 1.x: URL, cartella di destinazione (proposta da sola come
 //! {ultima cartella o home}\{nome del repository} finché non la si cambia a mano), "Sfoglia…", avviso sulla cartella,
 //! Annulla e Clona (attivo solo con URL e cartella validi). Invio clona, Esc annulla.
 use std::cell::RefCell;

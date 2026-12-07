@@ -1,7 +1,7 @@
-//! Menu contestuali disegnati dall'app, come `ContextMenu.svelte` della versione Tauri: sfondo del pannello, bordo
+//! Menu contestuali disegnati dall'app, come `ContextMenu.svelte` della 1.x: sfondo del pannello, bordo
 //! arrotondato, voci alte 25 px con 10 px di margine, intestazioni di sezione in maiuscolo grigio da 11 px, voci
-//! pericolose in rosso, suggerimento (scorciatoia) a destra. Un sottomenu non si apre di lato: come nella versione
-//! Tauri sostituisce le voci, con "← Indietro" in fondo. Il menu di Windows non sa fare né il rosso né le sezioni.
+//! pericolose in rosso, suggerimento (scorciatoia) a destra. Un sottomenu non si apre di lato: come nella 1.x
+//! sostituisce le voci, con "← Indietro" in fondo. Il menu di Windows non sa fare né il rosso né le sezioni.
 use std::cell::{Cell, RefCell};
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
@@ -251,7 +251,7 @@ unsafe fn choose(hwnd: HWND, index: usize) {
     }
 }
 
-/// Frecce: la voce attiva successiva o precedente, saltando sezioni e separatori, in giro come nella versione Tauri.
+/// Frecce: la voce attiva successiva o precedente, saltando sezioni e separatori, in giro come nella 1.x.
 fn step(state: &mut State, forward: bool) {
     let entries = shown(state);
     let actionable: Vec<usize> = entries.iter().enumerate().filter(|(_, entry)| entry.actionable()).map(|(index, _)| index).collect();
@@ -301,7 +301,7 @@ unsafe extern "system" fn menu_proc(hwnd: HWND, message: u32, wparam: WPARAM, lp
         }
         WM_MOUSEACTIVATE => MA_NOACTIVATE as LRESULT,
         WM_ACTIVATE if (wparam & 0xFFFF) as u32 == WA_INACTIVE => {
-            // Un clic fuori chiude, come nella versione Tauri.
+            // Un clic fuori chiude, come nella 1.x.
             STATE.with(|state| {
                 if let Some(state) = state.borrow_mut().as_mut() {
                     state.done.get_or_insert(0);

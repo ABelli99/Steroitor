@@ -97,7 +97,7 @@ impl Session {
     }
 }
 
-/// Le stesse impostazioni Editor della versione Tauri (`preferences/settings.json`).
+/// Le stesse impostazioni Editor della 1.x (`preferences/settings.json`).
 #[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
 #[serde(default, rename_all = "camelCase")]
 pub struct EditorStyle {
@@ -114,7 +114,7 @@ impl Default for EditorStyle {
     }
 }
 
-/// Le impostazioni della versione Tauri che valgono anche qui.
+/// Le impostazioni della 1.x che valgono anche qui.
 #[derive(Deserialize, Default, Clone, PartialEq, Debug)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
@@ -123,9 +123,9 @@ pub struct Settings {
     pub update_method: String,
     /// Id della shell scelta (`pwsh`, `cmd`, `git-bash`, …); vuoto per la prima trovata.
     pub terminal_shell: String,
-    /// Avviso prima di committare file con fine riga CRLF (`warnCrlf` della versione Tauri); assente vale attivo.
+    /// Avviso prima di committare file con fine riga CRLF (`warnCrlf` della 1.x); assente vale attivo.
     pub warn_crlf: Option<bool>,
-    /// Id dei plugin spenti, come nella versione Tauri.
+    /// Id dei plugin spenti, come nella 1.x.
     pub disabled_plugins: Vec<String>,
     /// Id plugin → id opzione → attiva; un'opzione mai toccata è spenta, tranne nei plugin senza server.
     pub plugin_options: HashMap<String, HashMap<String, bool>>,
@@ -141,7 +141,7 @@ impl Settings {
             .unwrap_or_default()
     }
 
-    /// Il file è condiviso con la versione Tauri: si cambiano solo le chiavi gestite qui, il resto resta com'è.
+    /// Il file è condiviso con la 1.x: si cambiano solo le chiavi gestite qui, il resto resta com'è.
     pub fn save(&self) {
         let Some(file) = settings_file() else { return };
         let saved = std::fs::read_to_string(&file).ok().and_then(|text| serde_json::from_str(&text).ok());
@@ -171,7 +171,7 @@ impl Settings {
         if let Some(parent) = &self.clone_parent {
             saved["cloneParent"] = parent.clone().into();
         }
-        // Opzione per opzione: restano quelle che conosce solo la versione Tauri (es. `jdtls`).
+        // Opzione per opzione: restano quelle che conosce solo la 1.x (es. `jdtls`).
         let options = &mut saved["pluginOptions"];
         if !options.is_object() {
             *options = serde_json::json!({});
@@ -208,7 +208,7 @@ impl EditorStyle {
     }
 
     /// Spazio in più sopra e sotto ogni riga (SCI_SETEXTRAASCENT/DESCENT) perché sia alta `font_size × line_height`
-    /// come il `line-height` CSS della versione Tauri; `natural` è l'altezza del font. Tutto in pixel reali.
+    /// come il `line-height` CSS della 1.x; `natural` è l'altezza del font. Tutto in pixel reali.
     pub fn line_spacing(&self, dpi: i32, natural: i32) -> (i32, i32) {
         let target = (self.line_height.clamp(1.0, 2.5) * self.font_size * f64::from(dpi) / 96.0).round() as i32;
         let extra = (target - natural).max(0);
@@ -231,7 +231,7 @@ mod tests {
     }
 
     #[test]
-    fn saving_keeps_the_keys_of_the_tauri_version() {
+    fn saving_keeps_the_keys_of_version_1() {
         let saved = serde_json::json!({"editor": {"fontSize": 12, "other": 1}, "disabledPlugins": ["java"], "pluginOptions": {"java": {"jdtls": true}}, "skippedVersion": "1.2.0"});
         let plugin_options = HashMap::from([("java".to_string(), HashMap::from([("typeCheck".to_string(), true)]))]);
         let settings = Settings { editor: EditorStyle { font_size: 16.0, use_tabs: true, ..EditorStyle::default() }, update_method: "rebase".into(), terminal_shell: "cmd".into(), warn_crlf: None, disabled_plugins: vec!["javascript".into()], plugin_options, clone_parent: None };

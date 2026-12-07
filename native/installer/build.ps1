@@ -1,10 +1,10 @@
 # Build release e installer NSIS in native\target\release\steroitor_v<versione>.
-# NSIS: quello scaricato da Tauri, oppure makensis nel PATH.
+# NSIS: installato (winget install NSIS.NSIS), nel PATH o la copia scaricata a suo tempo dalla build Tauri della 1.x.
 $ErrorActionPreference = 'Stop'
 $native = Split-Path $PSScriptRoot
 $version = (Select-String -Path "$native\Cargo.toml" -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
-$makensis = @("$env:LOCALAPPDATA\tauri\NSIS\makensis.exe", (Get-Command makensis -ErrorAction SilentlyContinue).Source) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
-if (-not $makensis) { throw 'makensis non trovato: installa NSIS o fai una build Tauri che lo scarica' }
+$makensis = @("${env:ProgramFiles(x86)}\NSIS\makensis.exe", "$env:ProgramFiles\NSIS\makensis.exe", "$env:LOCALAPPDATA\tauri\NSIS\makensis.exe", (Get-Command makensis -ErrorAction SilentlyContinue).Source) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+if (-not $makensis) { throw 'makensis non trovato: installa NSIS (winget install NSIS.NSIS)' }
 
 # Cartella di build separata: target\release\steroitor.exe è spesso bloccato da un'istanza aperta.
 $env:CARGO_TARGET_DIR = "$native\target\installer-build"

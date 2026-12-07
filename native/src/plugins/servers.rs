@@ -1,4 +1,4 @@
-//! Dove trovare i server e come avviarli: jdtls (come nella versione Tauri) e tsserver con Node.
+//! Dove trovare i server e come avviarli: jdtls (come nella 1.x) e tsserver con Node.
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -136,7 +136,7 @@ pub fn vue_tsserver(root: &Path) -> Result<Command, String> {
 }
 
 /// jdtls da `JDTLS_HOME` o dall'estensione di VS Code; Java da `JDTLS_JAVA_HOME`, dal JRE dell'estensione, da `JAVA_HOME` o dal PATH.
-/// Il workspace di jdtls è lo stesso della versione Tauri: un progetto già importato non si reimporta.
+/// Il workspace di jdtls è lo stesso della 1.x: un progetto già importato non si reimporta.
 pub fn jdtls(root: &Path, data_dir: &Path) -> Result<Command, String> {
     let extension = vscode_java_extension();
     let home = std::env::var_os("JDTLS_HOME").map(PathBuf::from).or_else(|| extension.as_ref().map(|dir| dir.join("server")));

@@ -1,6 +1,6 @@
-//! Quick Open (Ctrl+P), come quello della versione Tauri: riquadro al 10% dall'alto, campo "Cerca file per nome…",
+//! Quick Open (Ctrl+P), come quello della 1.x: riquadro al 10% dall'alto, campo "Cerca file per nome…",
 //! al più 50 risultati con il nome e la cartella attenuata. Frecce e Pag su/giù per scegliere, Invio o clic per aprire,
-//! Esc per chiudere. La ricerca fuzzy è la stessa della versione Tauri.
+//! Esc per chiudere. La ricerca fuzzy è la stessa della 1.x.
 use std::cell::{OnceCell, RefCell};
 use std::path::{Path, PathBuf};
 
@@ -168,7 +168,7 @@ unsafe extern "system" fn quick_open_proc(hwnd: HWND, message: u32, wparam: WPAR
                 Some(0)
             }
             WM_ACTIVATE if (wparam & 0xFFFF) as u32 == WA_INACTIVE => {
-                // Un clic fuori chiude, come lo sfondo della versione Tauri.
+                // Un clic fuori chiude, come lo sfondo della 1.x.
                 state.done.get_or_insert(false);
                 Some(0)
             }

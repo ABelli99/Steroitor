@@ -49,7 +49,7 @@ use crate::theme::{system_palette, Palette};
 
 const CLASS_NAME: &str = "SteroitorMain";
 const TAB_HEIGHT: i32 = 34;
-/// Barra in alto (Nuovo, Apri, …) e intestazione dell'explorer, come nella versione Tauri.
+/// Barra in alto (Nuovo, Apri, …) e intestazione dell'explorer, come nella 1.x.
 const TOP_BAR: i32 = 32;
 const EXPLORER_HEADER: i32 = 30;
 const BADGE_FONT_PX: i32 = 10;
@@ -199,7 +199,7 @@ enum HeaderButton {
     Clone,
 }
 
-/// Pulsanti della barra in alto, nell'ordine della versione Tauri.
+/// Pulsanti della barra in alto, nell'ordine della 1.x.
 #[derive(Clone, Copy, PartialEq)]
 enum TopButton {
     New,
@@ -279,7 +279,7 @@ pub struct App {
     wrap_rect: Cell<RECT>,
     app_icon: HICON,
     badge_font: Cell<HFONT>,
-    /// Font da 12 px del pannello inferiore e della status bar, come nella versione Tauri.
+    /// Font da 12 px del pannello inferiore e della status bar, come nella 1.x.
     fonts: Cell<panel::Fonts>,
     eol_rect: Cell<RECT>,
     explorer_width: Cell<i32>,
@@ -533,7 +533,7 @@ impl App {
             tracking: Cell::new(false),
             vcs_rects: RefCell::new(Vec::new()),
             wrap_rect: Cell::new(RECT { left: 0, top: 0, right: 0, bottom: 0 }),
-            app_icon: png_icon(include_bytes!("../../src-tauri/icons/32x32.png"), 32),
+            app_icon: png_icon(include_bytes!("../icons/32x32.png"), 32),
             badge_font: Cell::new(std::ptr::null_mut()),
             fonts: Cell::new(panel::Fonts::NONE),
             eol_rect: Cell::new(RECT { left: 0, top: 0, right: 0, bottom: 0 }),
@@ -553,7 +553,7 @@ impl App {
         // SAFETY: icone della finestra create qui e tenute per tutta la vita dell'app.
         unsafe {
             SendMessageW(hwnd, WM_SETICON, ICON_SMALL as usize, app.app_icon as isize);
-            SendMessageW(hwnd, WM_SETICON, ICON_BIG as usize, png_icon(include_bytes!("../../src-tauri/icons/128x128.png"), 128) as isize);
+            SendMessageW(hwnd, WM_SETICON, ICON_BIG as usize, png_icon(include_bytes!("../icons/128x128.png"), 128) as isize);
         }
         app.panel.visible.set(session.panel_visible.unwrap_or(true));
         app.panel.height.set(session.panel_height.unwrap_or(200));
@@ -635,7 +635,7 @@ impl App {
             for control in [self.panel.filter_text, self.panel.filter_author, self.panel.filter_path] {
                 SendMessageW(control, WM_SETFONT, fonts.text as usize, 1);
             }
-            // Altezze delle righe della versione Tauri: 22 px nel log, 20 nei branch, 18 nei dettagli e nei file da committare.
+            // Altezze delle righe della 1.x: 22 px nel log, 20 nei branch, 18 nei dettagli e nei file da committare.
             for (list, height) in [(&self.panel.log, 22), (&self.panel.branches, 20), (&self.panel.details, 18), (&self.panel.files, 18)] {
                 list.set_row_height(self.scale(height));
             }
@@ -1150,7 +1150,7 @@ impl App {
         text
     }
 
-    /// Ctrl+B (come IntelliJ): dichiarazione del simbolo sotto il cursore. Prima come la versione Tauri (nel file,
+    /// Ctrl+B (come IntelliJ): dichiarazione del simbolo sotto il cursore. Prima come la 1.x (nel file,
     /// nel modulo importato, nel componente del tag), poi dal server del plugin o cercandola nel file.
     fn go_to_declaration(&self) {
         let caret = self.sci.call(SCI_GETCURRENTPOS, 0, 0) as usize;
@@ -1434,7 +1434,7 @@ impl App {
             }
             Action::Rename(from) => {
                 let name = folder_name(Some(&from));
-                // Selezionato il nome fino all'estensione, come nella versione Tauri (tutto, per le cartelle).
+                // Selezionato il nome fino all'estensione, come nella 1.x (tutto, per le cartelle).
                 let selected = if from.is_dir() { name.encode_utf16().count() } else { name.rfind('.').filter(|&dot| dot > 0).map_or(name.encode_utf16().count(), |dot| name[..dot].encode_utf16().count()) };
                 let Some(new) = prompt_selected(self.hwnd, &self.palette, self.font.get(), "Rinomina", "Nuovo nome:", &name, selected) else { return };
                 if new == name {
@@ -1733,7 +1733,7 @@ impl App {
         Some(true)
     }
 
-    /// Barra dei progetti: c'è solo con due o più progetti, come nella versione Tauri.
+    /// Barra dei progetti: c'è solo con due o più progetti, come nella 1.x.
     fn bar_width(&self) -> i32 {
         if self.projects.borrow().len() >= 2 {
             self.scale(PROJECT_BAR)
@@ -2038,7 +2038,7 @@ impl App {
         }
         let title = root.as_deref().map_or_else(|| "EXPLORER".to_string(), |root| folder_name(Some(root)).to_uppercase());
         let previous = SelectObject(dc, self.header_font.get());
-        // letter-spacing: 0.05em della versione Tauri.
+        // letter-spacing: 0.05em della 1.x.
         SetTextCharacterExtra(dc, (self.scale(HEADER_FONT_PX) * 5 + 50) / 100);
         text(dc, &title, &RECT { left: rect.left + self.scale(12), right: right - self.scale(4), ..rect }, palette.muted, DT_LEFT | DT_END_ELLIPSIS);
         SetTextCharacterExtra(dc, 0);
@@ -2095,7 +2095,7 @@ impl App {
         let mut left = start;
         for (index, doc) in docs.iter().enumerate().filter(|(_, doc)| !doc.placeholder) {
             let name = doc.name();
-            // Padding 0 6px 0 12px, 6px tra nome e ×, come nella versione Tauri.
+            // Padding 0 6px 0 12px, 6px tra nome e ×, come nella 1.x.
             let width = (self.scale(12) + text_width(dc, &name) + self.scale(6) + close + self.scale(6)).min(self.scale(TAB_MAX_WIDTH));
             let tab = RECT { left, top, right: left + width, bottom };
             let active = index == self.active.get();
@@ -2113,7 +2113,7 @@ impl App {
             if over_close {
                 round_rect(dc, &close_rect, Some(palette.hover), None, self.scale(4));
             }
-            // La × e il ● hanno il colore del nome, come nella versione Tauri.
+            // La × e il ● hanno il colore del nome, come nella 1.x.
             let color = if active { palette.fg } else { palette.muted };
             if doc.dirty && !over_close {
                 text(dc, "●", &close_rect, color, DT_CENTER);
@@ -2126,12 +2126,12 @@ impl App {
         *self.tabs.borrow_mut() = rects;
     }
 
-    /// "Nessun file aperto" con Nuovo file e Apri file, come nella versione Tauri; i pulsanti vanno con quelli della barra.
+    /// "Nessun file aperto" con Nuovo file e Apri file, come nella 1.x; i pulsanti vanno con quelli della barra.
     unsafe fn paint_empty_state(&self, dc: HDC) {
         let palette = &self.palette;
         let area = RECT { left: self.editor_left(), top: self.tabs_bottom(), right: self.client_rect().right, bottom: self.panel_rect().top.min(self.status_rect().top) };
         fill(dc, &area, palette.editor);
-        // Come nella versione Tauri: titolo da 15 px e due pulsanti senza bordo larghi 200 px, scorciatoia in monospazio a destra.
+        // Come nella 1.x: titolo da 15 px e due pulsanti senza bordo larghi 200 px, scorciatoia in monospazio a destra.
         let fonts = self.fonts.get();
         let (width, height, gap) = (self.scale(200), self.scale(21), self.scale(8));
         let title = self.scale(20);
@@ -2169,7 +2169,7 @@ impl App {
         fill(dc, &rect, palette.panel);
         fill(dc, &RECT { bottom: rect.top + 1, ..rect }, palette.border);
         let padding = self.scale(8);
-        // A sinistra, come nella versione Tauri: un branch per repository (col nome se sono più d'uno), poi l'operazione in corso.
+        // A sinistra, come nella 1.x: un branch per repository (col nome se sono più d'uno), poi l'operazione in corso.
         let mut vcs = Vec::new();
         let mut left = rect.left + self.scale(8);
         {
@@ -2452,7 +2452,7 @@ impl App {
         self.compare.show_history(&root, path, lines, self.font.get());
     }
 
-    /// Menu VCS come nella versione Tauri: operazione in corso, update, commit, push, fetch, history, branch, stash, metodo di update, branch locali e remoti.
+    /// Menu VCS come nella 1.x: operazione in corso, update, commit, push, fetch, history, branch, stash, metodo di update, branch locali e remoti.
     fn vcs_menu_for(&self, root: PathBuf) {
         let (branches, operation, current) = {
             let repos = self.repos.borrow();
@@ -2470,7 +2470,7 @@ impl App {
         let file = self.active_path().filter(|path| repo_of(&self.repos.borrow(), path).is_some_and(|repo| repo.root == root));
         let selection = file.as_ref().and_then(|_| self.selected_lines());
         let locals: Vec<String> = branches.iter().filter(|(_, remote, _)| !remote).map(|(name, _, _)| name.clone()).collect();
-        // Le voci della versione Tauri (vcsMenu.ts); stash e branch sostituiscono il menu con le loro voci.
+        // Le voci della 1.x (vcsMenu.ts); stash e branch sostituiscono il menu con le loro voci.
         let command = {
             use crate::menu::Entry;
             let mut entries = Vec::new();
@@ -2631,7 +2631,7 @@ impl App {
         }
     }
 
-    /// Menu dell'editor come nella versione Tauri; sul margine solo le voci Git.
+    /// Menu dell'editor come nella 1.x; sul margine solo le voci Git.
     fn editor_menu(&self, screen: POINT, margin: bool) {
         let mut point = screen;
         // SAFETY: conversione nelle coordinate dell'editor.
@@ -2727,7 +2727,7 @@ impl App {
         self.new_terminal_with(&shell);
     }
 
-    /// Menu della freccia accanto a "+ Terminale", come nella versione Tauri: una shell nuova o quella predefinita.
+    /// Menu della freccia accanto a "+ Terminale", come nella 1.x: una shell nuova o quella predefinita.
     fn shell_menu(&self) {
         let shells = steroitor_core::shells::detect();
         let current = self.settings.borrow().terminal_shell.clone();
@@ -3131,7 +3131,7 @@ impl App {
         self.panel.branches.redraw();
     }
 
-    /// Menu di un branch, come nella versione Tauri.
+    /// Menu di un branch, come nella 1.x.
     fn branch_menu(&self, root: &Path, (name, remote, current): (String, bool, bool)) {
         let head = self.repos.borrow().iter().find(|repo| repo.root == root).and_then(|repo| repo.status.as_ref()).and_then(|status| status.branch.head.clone()).unwrap_or_else(|| "HEAD".into());
         let (merge, rebase) = (format!("Merge in {head}"), format!("Rebase {head} su {name}"));
@@ -3803,7 +3803,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, 
             0
         }
         WM_LBUTTONDBLCLK => {
-            // Doppio clic sullo spazio vuoto della barra delle tab: un file nuovo, come nella versione Tauri.
+            // Doppio clic sullo spazio vuoto della barra delle tab: un file nuovo, come nella 1.x.
             let (x, y) = point(lparam);
             let strip = y >= app.main_top() && y < app.tabs_bottom() && x >= app.editor_left();
             if strip && app.tab_at(x, y).is_none() {
@@ -3849,7 +3849,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, 
                     CDDS_ITEMPREPAINT => {
                         // Sempre un colore esplicito: sulla voce selezionata il tema scuro metterebbe il testo scuro sul blu.
                         draw.clrText = app.git_color(draw.nmcd.lItemlParam).unwrap_or(app.palette.fg);
-                        // Selezione blu come nella versione Tauri (piena col focus): il tema la disegnerebbe grigia.
+                        // Selezione blu come nella 1.x (piena col focus): il tema la disegnerebbe grigia.
                         if draw.nmcd.uItemState & CDIS_SELECTED != 0 {
                             draw.nmcd.uItemState &= !(CDIS_SELECTED | CDIS_FOCUS);
                             let focused = GetFocus() == app.explorer.hwnd();
@@ -3881,7 +3881,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, 
             if lparam as HWND == app.panel.message && notification == EN_CHANGE {
                 InvalidateRect(hwnd, &app.panel_rect(), 0);
             }
-            // Il bordo dei campi del pannello diventa del colore d'accento col focus, come nella versione Tauri.
+            // Il bordo dei campi del pannello diventa del colore d'accento col focus, come nella 1.x.
             if (lparam as HWND == app.panel.message || app.panel.is_filter(lparam as HWND)) && matches!(notification, EN_SETFOCUS | EN_KILLFOCUS) {
                 InvalidateRect(hwnd, &app.panel_rect(), 0);
             }
@@ -3905,7 +3905,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, 
         crate::compare::WM_COMPARE_OPEN => {
             if let Some(path) = app.compare.take_open_request() {
                 app.open(&path);
-                // Apre alla prima modifica, come "Apri nell'editor" della versione Tauri.
+                // Apre alla prima modifica, come "Apri nell'editor" della 1.x.
                 app.update_markers();
                 let line = app.sci.call(SCI_MARKERNEXT, 0, 0b111);
                 if line >= 0 {

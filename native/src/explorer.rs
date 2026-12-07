@@ -274,7 +274,7 @@ impl Explorer {
                     self.load(index);
                 }
                 // Aprendo una cartella la TreeView scorre per mostrarne il contenuto e le voci saltano sotto il mouse:
-                // come nella versione Tauri l'albero resta fermo (si ripristina in TVN_ITEMEXPANDED).
+                // come nella 1.x l'albero resta fermo (si ripristina in TVN_ITEMEXPANDED).
                 if view.action & TVE_EXPAND != 0 {
                     self.top_before_expand.set(send(self.hwnd(), TVM_GETNEXTITEM, TVGN_FIRSTVISIBLE as usize, 0) as HTREEITEM);
                 }
@@ -287,7 +287,7 @@ impl Explorer {
                 }
                 (0, None)
             }
-            // Un clic apre il file o apre/chiude la cartella, come nella versione Tauri; la freccia la gestisce la TreeView.
+            // Un clic apre il file o apre/chiude la cartella, come nella 1.x; la freccia la gestisce la TreeView.
             NM_CLICK => {
                 let (item, on_button) = self.hit_at_cursor();
                 let Some(index) = self.node_of(item).filter(|_| !on_button) else { return (0, None) };
@@ -361,7 +361,7 @@ impl Explorer {
         }
     }
 
-    /// Menu come nella versione Tauri; su un file in un repository anche Annotate e Mostra history.
+    /// Menu come nella 1.x; su un file in un repository anche Annotate e Mostra history.
     fn context_menu(&self, owner: HWND, node: Option<usize>, in_repo: &dyn Fn(&Path) -> bool) -> Option<Action> {
         let file = node.map(|index| {
             let node = &self.nodes.borrow()[index];

@@ -1,4 +1,3 @@
-use serde::Serialize;
 use std::path::{Path, MAIN_SEPARATOR};
 use std::io::Write;
 use std::process::{Command, Stdio};
@@ -6,8 +5,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 const CONSOLE_OUTPUT_LIMIT: usize = 16 * 1024;
 
-#[derive(Serialize, Clone)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone)]
 pub struct CommandLog {
     pub id: u64,
     pub command: String,
@@ -59,7 +57,6 @@ impl Git {
         let mut command = Command::new(&self.executable);
         command.envs(env.iter().copied());
         command.args(args).current_dir(cwd).env("GIT_OPTIONAL_LOCKS", "0").env("GIT_TERMINAL_PROMPT", "0").env("GIT_EDITOR", "true");
-        #[cfg(target_os = "windows")]
         {
             use std::os::windows::process::CommandExt;
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;

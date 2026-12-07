@@ -1,5 +1,5 @@
-//! Pagina impostazioni (Ctrl+Alt+S) come quella della versione Tauri: copre tutta la finestra, a sinistra le sezioni,
-//! a destra il titolo con ✕. Editor e Plugin come su Tauri, più "Git e terminale" (metodo di update e shell), che qui
+//! Pagina impostazioni (Ctrl+Alt+S) come quella della 1.x: copre tutta la finestra, a sinistra le sezioni,
+//! a destra il titolo con ✕. Editor e Plugin come nella 1.x, più "Git e terminale" (metodo di update e shell), che qui
 //! non hanno altri menu. Le modifiche valgono alla chiusura (✕ o Esc).
 use std::cell::RefCell;
 
@@ -31,7 +31,7 @@ const EN_SETFOCUS: u32 = 0x0100;
 const EN_KILLFOCUS: u32 = 0x0200;
 const FOLLOW_TIMER: usize = 1;
 
-/// Campi numerici dell'editor: etichetta, minimo, massimo (gli stessi della versione Tauri).
+/// Campi numerici dell'editor: etichetta, minimo, massimo (gli stessi della 1.x).
 const FIELDS: [(&str, f64, f64); 4] = [("Dimensione carattere (px)", 8.0, 32.0), ("Interlinea", 1.0, 2.5), ("Larghezza tab", 1.0, 16.0), ("Indentazione (spazi)", 1.0, 16.0)];
 
 #[derive(Clone, Copy, PartialEq)]

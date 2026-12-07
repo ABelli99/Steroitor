@@ -29,7 +29,7 @@ const HEADER: i32 = 40;
 const LABELS: i32 = 22;
 const FILES_WIDTH: i32 = 280;
 const HISTORY_WIDTH: i32 = 320;
-/// Margine attorno al dialogo, come il `calc(100% - 48px)` della versione Tauri.
+/// Margine attorno al dialogo, come il `calc(100% - 48px)` della 1.x.
 const INSET: i32 = 24;
 /// Il dialogo chiede alla finestra principale di aprire un file (wParam: 0), letto da `take_open_request`.
 pub const WM_COMPARE_OPEN: u32 = WM_APP + 41;
@@ -227,7 +227,7 @@ impl Compare {
             self.set_text(pane, "", &lang::PLAIN);
         }
         let title = wide(&title);
-        // SAFETY: finestre valide; il dialogo copre l'area della finestra principale meno il margine, come nella versione Tauri.
+        // SAFETY: finestre valide; il dialogo copre l'area della finestra principale meno il margine, come nella 1.x.
         unsafe {
             SetWindowTextW(self.hwnd, title.as_ptr());
             let mut client = RECT { left: 0, top: 0, right: 0, bottom: 0 };
@@ -688,7 +688,7 @@ impl Compare {
         if row.selected {
             fill(dc, &row.rect, if row.focused { palette.selection } else { palette.active_line });
         }
-        // History: oggetto, poi hash · autore · data relativa, su due righe come nella versione Tauri.
+        // History: oggetto, poi hash · autore · data relativa, su due righe come nella 1.x.
         if state.mode == Mode::History {
             let Some(revision) = state.revisions.get(row.index) else { return };
             let commit = &revision.commit;

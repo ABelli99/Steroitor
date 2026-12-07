@@ -3,6 +3,10 @@
 > Obiettivo: un **notepad potenziato**, non un IDE. Si apre in un attimo, pesa poco,
 > e aggiunge Git solo quanto basta. Il CLAUDE.md descrive il perimetro massimo;
 > questa roadmap decide **cosa entra, quando, e cosa resta fuori**.
+>
+> **Dalla 2.0.0 Steroitor è l'app nativa** (Rust + Win32 + Scintilla, cartelle `native/` e `core/`). La versione
+> Tauri (Svelte + CodeMirror) è stata rimossa dal repository: il suo codice resta nella storia git (tag `v1.2.1`).
+> Le fasi F0–F7 qui sotto la descrivono e restano come storia delle decisioni.
 
 ---
 
@@ -28,7 +32,7 @@ Se la risposta a una delle tre è "no", va in backlog.
 | Apertura file da 10 MB | < 1 s | 2 s |
 | Input latency durante la digitazione | < 16 ms | — |
 
-Si misurano da F0 in poi (`npm run measure`, oppure `-SkipBuild` lanciando lo script direttamente; `-Repo <percorso>` per una misura informativa con un repository aperto).
+Si misurano con `powershell -File scripts/measure.ps1` sulla build di `native\installer\build.ps1` (`-Folder <percorso>` per una misura con una cartella aperta).
 Lo script mette da parte la sessione dell'utente e parte sempre da uno stato pulito.
 Una fase non è chiusa se sfora un limite.
 
@@ -45,6 +49,9 @@ scroll di file grandi e schermi ad alta risoluzione.
 ---
 
 ## Stack
+
+Dalla 2.0.0 lo stack è quello della riscrittura nativa (tabella nella sezione "Riscrittura nativa"): Rust, Win32 con
+`windows-sys`, Scintilla + Lexilla, Git di sistema, `notify` per il watcher. Lo stack della 1.x, per storia:
 
 | Area | Scelta | Perché | Scartato |
 |---|---|---|---|
@@ -196,7 +203,7 @@ Note di implementazione:
 
 ---
 
-## Riscrittura nativa (branch `native`) — N1–N10 e U1–U7 implementate
+## Riscrittura nativa — N1–N10 e U1–U8 implementate, rilasciata come 2.0.0
 
 Obiettivo: la massima leggerezza. WebView2 da solo vale ~65 dei ~72 MB dell'app Tauri; un'app Win32 con l'editor di Notepad++ (Scintilla) ne usa una frazione. L'app Tauri resta su `master`, usabile, finché la nativa non arriva a parità.
 

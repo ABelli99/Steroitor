@@ -1,12 +1,10 @@
-use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 use super::parse::{parse_blame, parse_log, parse_stashes, BlameLine, Commit, Operation, Stash, LOG_FORMAT, STASH_FORMAT};
 use super::runner::{repo_relative, Git};
 use crate::text::decode;
 
-#[derive(Deserialize, Default, Debug)]
-#[serde(rename_all = "camelCase")]
+#[derive(Default, Debug)]
 pub struct LogFilter {
     pub reference: Option<String>,
     pub author: Option<String>,
@@ -14,8 +12,7 @@ pub struct LogFilter {
     pub path: Option<String>,
 }
 
-#[derive(Deserialize, Debug, Clone, Copy)]
-#[serde(rename_all = "lowercase")]
+#[derive(Debug, Clone, Copy)]
 pub enum ResetMode {
     Soft,
     Mixed,
@@ -23,7 +20,7 @@ pub enum ResetMode {
 }
 
 /// Le tre versioni di un file in conflitto: antenato comune, nostra (HEAD) e loro.
-#[derive(Serialize, Debug, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub struct ConflictVersions {
     pub base: Option<String>,
     pub ours: Option<String>,

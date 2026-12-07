@@ -1,10 +1,8 @@
 //! Shell installate per il terminale integrato.
-use serde::Serialize;
 use std::path::Path;
-#[cfg(any(target_os = "windows", test))]
 use std::path::PathBuf;
 
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Shell {
     pub id: String,
     pub name: String,
@@ -23,24 +21,20 @@ impl Shell {
     }
 }
 
-#[cfg(target_os = "windows")]
 fn find_in_path(name: &str) -> Option<PathBuf> {
     let paths = std::env::var_os("PATH")?;
     std::env::split_paths(&paths).map(|dir| dir.join(name)).find(|candidate| candidate.is_file())
 }
 
-#[cfg(any(target_os = "windows", test))]
 fn existing(path: PathBuf) -> Option<PathBuf> {
     path.is_file().then_some(path)
 }
 
-#[cfg(any(target_os = "windows", test))]
 /// `bash.exe` dell'installazione di Git for Windows che contiene `git` (`<root>\cmd\git.exe`).
 fn git_bash_beside(git: &Path) -> Option<PathBuf> {
     existing(git.parent()?.parent()?.join("bin").join("bash.exe"))
 }
 
-#[cfg(target_os = "windows")]
 pub fn detect() -> Vec<Shell> {
     let env_dir = |name: &str| std::env::var_os(name).map(PathBuf::from);
     let system32 = env_dir("SystemRoot").unwrap_or_else(|| PathBuf::from(r"C:\Windows")).join("System32");
@@ -66,29 +60,7 @@ pub fn detect() -> Vec<Shell> {
     .collect()
 }
 
-#[cfg(not(target_os = "windows"))]
-pub fn detect() -> Vec<Shell> {
-    let listed = std::fs::read_to_string("/etc/shells").unwrap_or_default();
-    let login = std::env::var("SHELL").ok();
-    let mut paths: Vec<String> = login.into_iter().collect();
-    for line in listed.lines().map(str::trim).filter(|line| line.starts_with('/')) {
-        if !paths.iter().any(|path| path == line) && Path::new(line).is_file() {
-            paths.push(line.to_string());
-        }
-    }
-    if paths.is_empty() {
-        paths.push("/bin/sh".into());
-    }
-    paths
-        .iter()
-        .map(|path| {
-            let name = Path::new(path).file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| path.clone());
-            Shell::new(path, &name, path, &[])
-        })
-        .collect()
-}
-
-/// La shell scelta se ancora installata, altrimenti la prima rilevata (PowerShell 7 se c'è, su Windows).
+/// La shell scelta se ancora installata, altrimenti la prima rilevata (PowerShell 7 se c'è).
 fn choose(shells: Vec<Shell>, id: Option<&str>) -> Option<Shell> {
     let index = id.and_then(|id| shells.iter().position(|shell| shell.id == id)).unwrap_or(0);
     shells.into_iter().nth(index)

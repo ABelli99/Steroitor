@@ -615,7 +615,6 @@ dependencies = [
  "encoding_rs",
  "ignore",
  "notify-debouncer-mini",
- "serde",
  "trash",
 ]
 

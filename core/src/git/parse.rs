@@ -1,10 +1,8 @@
-use serde::Serialize;
 use std::path::Path;
 
 use super::runner::native_path;
 
-#[derive(Serialize, Default, Debug)]
-#[serde(rename_all = "camelCase")]
+#[derive(Default, Debug)]
 pub struct BranchInfo {
     pub head: Option<String>,
     pub oid: Option<String>,
@@ -13,8 +11,7 @@ pub struct BranchInfo {
     pub behind: u32,
 }
 
-#[derive(Serialize, Debug, PartialEq, Clone, Copy)]
-#[serde(rename_all = "lowercase")]
+#[derive(Debug, PartialEq, Clone, Copy)]
 pub enum FileStatus {
     Added,
     Modified,
@@ -24,8 +21,7 @@ pub enum FileStatus {
     Ignored,
 }
 
-#[derive(Serialize, Debug)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug)]
 pub struct StatusEntry {
     pub path: String,
     pub status: FileStatus,
@@ -36,8 +32,7 @@ pub struct StatusEntry {
 }
 
 /// Operazione lasciata a metà da un conflitto: si conclude con continue o abort.
-#[derive(Serialize, Debug, PartialEq, Clone, Copy)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Debug, PartialEq, Clone, Copy)]
 pub enum Operation {
     Merge,
     Rebase,
@@ -45,8 +40,7 @@ pub enum Operation {
     Revert,
 }
 
-#[derive(Serialize, Debug)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug)]
 pub struct RepoStatus {
     pub branch: BranchInfo,
     pub files: Vec<StatusEntry>,
@@ -120,8 +114,7 @@ pub fn parse_status(root: &Path, raw: &str) -> RepoStatus {
     RepoStatus { branch, files, operation: None }
 }
 
-#[derive(Serialize, Debug)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug)]
 pub struct Branch {
     pub name: String,
     pub remote: bool,
@@ -150,8 +143,7 @@ pub fn parse_branches(raw: &str) -> Vec<Branch> {
         .collect()
 }
 
-#[derive(Serialize, Debug)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug)]
 pub struct Commit {
     pub hash: String,
     pub short_hash: String,
@@ -188,8 +180,7 @@ pub fn parse_log(raw: &str) -> Vec<Commit> {
         .collect()
 }
 
-#[derive(Serialize, Debug, Clone, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq)]
 pub struct BlameLine {
     pub hash: String,
     pub author: String,
@@ -233,8 +224,7 @@ pub fn parse_blame(raw: &str) -> Vec<BlameLine> {
     lines
 }
 
-#[derive(Serialize, Debug, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, PartialEq)]
 pub struct Stash {
     pub name: String,
     pub timestamp: i64,

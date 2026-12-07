@@ -15,8 +15,8 @@ InstallDirRegKey HKCU "${UNINSTALL_KEY}" "InstallLocation"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
 
-!define MUI_ICON "..\..\src-tauri\icons\icon.ico"
-!define MUI_UNICON "..\..\src-tauri\icons\icon.ico"
+!define MUI_ICON "..\icons\icon.ico"
+!define MUI_UNICON "..\icons\icon.ico"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\steroitor.exe"
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
@@ -39,7 +39,7 @@ Section
 
   SetOutPath "$INSTDIR"
   File "/oname=steroitor.exe" "${EXE}"
-  File "..\..\src-tauri\icons\icon.ico"
+  File "..\icons\icon.ico"
   WriteUninstaller "$INSTDIR\uninstall.exe"
   CreateShortcut "$SMPROGRAMS\${NAME}.lnk" "$INSTDIR\steroitor.exe" "" "$INSTDIR\icon.ico"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayName" "${NAME}"

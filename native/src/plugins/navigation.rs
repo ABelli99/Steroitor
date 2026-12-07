@@ -1,4 +1,4 @@
-//! Ctrl+click e Ctrl+B senza server, come nella versione Tauri: il simbolo porta alla sua dichiarazione nel file,
+//! Ctrl+click e Ctrl+B senza server, come nella 1.x: il simbolo porta alla sua dichiarazione nel file,
 //! un nome importato al file del modulo, un tag `app-…` al componente con quel `selector`. Nei `.component.html`
 //! i nomi si cercano nel `.component.ts` accanto.
 use std::ops::Range;

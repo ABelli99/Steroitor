@@ -42,7 +42,7 @@ impl Role {
         }
     }
 
-    /// I commenti in corsivo, come nella versione Tauri.
+    /// I commenti in corsivo, come nella 1.x.
     pub fn italic(self) -> bool {
         matches!(self, Role::Comment | Role::Emphasis)
     }
@@ -132,7 +132,7 @@ static MARKDOWN: Language = Language {
     keywords: &[],
     // Tutta la riga del titolo nello stile del titolo, non solo i `#`.
     properties: &[("lexer.markdown.header.eolfill", "1")],
-    // Come il tema CodeMirror della versione Tauri: titoli, grassetto, corsivo e link; elenchi, citazioni e codice restano testo.
+    // Come il tema CodeMirror della 1.x: titoli, grassetto, corsivo e link; elenchi, citazioni e codice restano testo.
     styles: &[
         (2, Strong), (3, Strong), (4, Emphasis), (5, Emphasis), (6, Heading), (7, Heading), (8, Heading), (9, Heading), (10, Heading),
         (11, Heading), (18, Link),

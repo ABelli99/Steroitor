@@ -1,4 +1,4 @@
-//! Icone dell'explorer come nella versione Tauri: gli stessi glifi SVG 16×16 (`fileGlyphs.ts`), disegnati con un path
+//! Icone dell'explorer come nella 1.x: gli stessi glifi SVG 16×16 (`fileGlyphs.ts`), disegnati con un path
 //! GDI a 4× e ridotti con la media (antialiasing), in un'ImageList a 32 bit con trasparenza.
 use std::path::Path;
 
@@ -97,7 +97,7 @@ fn parts(glyph: Glyph) -> Vec<Part> {
     }
 }
 
-/// Glifo e colore (0xRRGGBB; None = colore attenuato del tema) per nome o estensione, come `fileIcon` della versione Tauri.
+/// Glifo e colore (0xRRGGBB; None = colore attenuato del tema) per nome o estensione, come `fileIcon` della 1.x.
 pub fn file_icon(path: &Path) -> (Glyph, Option<u32>) {
     let name = path.file_name().map(|name| name.to_string_lossy().to_lowercase()).unwrap_or_default();
     match name.as_str() {
@@ -511,7 +511,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn maps_files_like_the_tauri_version() {
+    fn maps_files_like_version_1() {
         assert_eq!(file_icon(Path::new("a/App.TSX")), (Glyph::Atom, Some(0x1ba2c7)));
         assert_eq!(file_icon(Path::new(".gitignore")), (Glyph::Git, Some(0xf05033)));
         assert_eq!(file_icon(Path::new("Dockerfile")), (Glyph::Docker, Some(0x1d63ed)));

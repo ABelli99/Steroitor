@@ -1,4 +1,4 @@
-//! Nomi del codice JavaScript/TypeScript colorati come nella versione Tauri (lezer): chiamate e decoratori come
+//! Nomi del codice JavaScript/TypeScript colorati come nella 1.x (lezer): chiamate e decoratori come
 //! funzioni, `new X`, classi, `implements` e annotazioni di tipo come tipi, membri e chiavi degli oggetti come
 //! proprietà. Il lexer C-like conosce solo keyword, stringhe e numeri: l'editor sovrappone questi colori con indicatori.
 use std::collections::HashSet;
@@ -43,7 +43,7 @@ struct TypeMode {
     declares: Option<u8>,
 }
 
-/// Rango delle dichiarazioni per Vai alla dichiarazione, come nella versione Tauri: vince la classe, poi i membri.
+/// Rango delle dichiarazioni per Vai alla dichiarazione, come nella 1.x: vince la classe, poi i membri.
 pub const CLASS: u8 = 0;
 pub const MEMBER: u8 = 1;
 pub const DECLARATION: u8 = 2;

@@ -1,4 +1,4 @@
-//! Pannello inferiore a tab, come nella versione Tauri: Console (comandi git e terminali), Git (branch, filtri, log
+//! Pannello inferiore a tab, come nella 1.x: Console (comandi git e terminali), Git (branch, filtri, log
 //! con grafo, dettagli del commit), Commit (file con lo stage vero, messaggio, anteprima delle modifiche).
 //! Con più repository nella cartella, Git e Commit hanno sopra una tab per repository.
 use std::cell::{Cell, RefCell};
@@ -29,7 +29,7 @@ const FILTER_ROW: i32 = 31;
 const FILTER_WIDTH: i32 = 150;
 const FILTER_HEIGHT: i32 = 22;
 const BRANCHES_WIDTH: i32 = 180;
-/// Larghezza dei dettagli del commit (px a 96 DPI): predefinita e limiti del trascinamento, come nella versione Tauri.
+/// Larghezza dei dettagli del commit (px a 96 DPI): predefinita e limiti del trascinamento, come nella 1.x.
 pub const DETAILS_WIDTH: i32 = 300;
 const DETAILS_MIN: i32 = 200;
 const DETAILS_MAX: i32 = 900;
@@ -246,7 +246,7 @@ pub fn local_time(timestamp: i64) -> String {
     local_system_time(timestamp).map_or_else(String::new, |local| format!("{:02}/{:02}/{} {:02}:{:02}", local.wDay, local.wMonth, local.wYear, local.wHour, local.wMinute))
 }
 
-/// Data e ora come `toLocaleString("it-IT", { dateStyle: "medium", timeStyle: "short" })` della versione Tauri: `14 nov 2026, 12:30`.
+/// Data e ora come `toLocaleString("it-IT", { dateStyle: "medium", timeStyle: "short" })` della 1.x: `14 nov 2026, 12:30`.
 pub fn absolute_time(timestamp: i64) -> String {
     const MONTHS: [&str; 12] = ["gen", "feb", "mar", "apr", "mag", "giu", "lug", "ago", "set", "ott", "nov", "dic"];
     local_system_time(timestamp).map_or_else(String::new, |local| {
@@ -300,7 +300,7 @@ fn now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_secs() as i64)
 }
 
-/// Tempo trascorso in italiano, come `Intl.RelativeTimeFormat("it", { numeric: "auto" })` della versione Tauri.
+/// Tempo trascorso in italiano, come `Intl.RelativeTimeFormat("it", { numeric: "auto" })` della 1.x.
 pub fn relative_time(timestamp: i64, now: i64) -> String {
     const UNITS: [(i64, &str, &str, &str); 6] = [
         (31_536_000, "anno", "anni", "l'anno scorso"),
@@ -582,7 +582,7 @@ impl Panel {
         RECT { top: rect.top + scale(HEADER) + if repos { scale(REPO_ROW) } else { 0 }, ..rect }
     }
 
-    /// Colonna dei file larga `min(420px, 45%)` come nella versione Tauri.
+    /// Colonna dei file larga `min(420px, 45%)` come nella 1.x.
     fn commit_split(body: &RECT, scale: &impl Fn(i32) -> i32) -> i32 {
         body.left + ((body.right - body.left) * 45 / 100).min(scale(420))
     }
@@ -743,7 +743,7 @@ impl Panel {
         let mut console_tabs = Vec::new();
         let mut console_buttons = Vec::new();
         if visible && self.tab.get() == Tab::Console {
-            // Sotto-tab come nella versione Tauri: Comandi Git, un tab per terminale con la ×, + Terminale e la freccia delle shell.
+            // Sotto-tab come nella 1.x: Comandi Git, un tab per terminale con la ×, + Terminale e la freccia delle shell.
             let row = RECT { top: header.bottom, bottom: header.bottom + scale(CONSOLE_ROW), ..rect };
             fill(dc, &RECT { top: row.bottom - 1, ..row }, palette.border);
             let mut left = row.left + scale(6);
@@ -834,7 +834,7 @@ impl Panel {
         *self.repo_tabs.borrow_mut() = repo_tabs;
         let body = self.body(rect, &scale);
 
-        // Nessun repository: come nella versione Tauri, git init e clona.
+        // Nessun repository: come nella 1.x, git init e clona.
         if self.root.borrow().is_none() {
             let line = |top: i32| RECT { left: body.left + scale(16), top: body.top + scale(top), right: body.right - scale(16), bottom: body.top + scale(top + 24) };
             let message = if self.has_folder.get() { "La cartella aperta non è un repository Git." } else { "Nessuna cartella aperta." };
@@ -1121,7 +1121,7 @@ impl Panel {
         self.render_log();
     }
 
-    /// Testo del log come nella versione Tauri: ora, `$ comando`, codice · durata; sotto stdout e stderr (in rosso).
+    /// Testo del log come nella 1.x: ora, `$ comando`, codice · durata; sotto stdout e stderr (in rosso).
     pub fn render_log(&self) {
         let (text, runs) = log_text(&self.command_log.borrow(), self.show_background.get());
         self.console.call(SCI_SETREADONLY, 0, 0);
@@ -1146,7 +1146,7 @@ impl Panel {
         }
     }
 
-    /// Come la colonna dei branch della versione Tauri: titoli in maiuscoletto, rientro di 12 px per livello,
+    /// Come la colonna dei branch della 1.x: titoli in maiuscoletto, rientro di 12 px per livello,
     /// "● " davanti al branch corrente e lo sfondo della selezione sul riferimento mostrato nel log.
     pub unsafe fn paint_branch_row(&self, row: &RowPaint, palette: &Palette, fonts: &Fonts, scale: impl Fn(i32) -> i32) {
         let rows = self.branch_rows.borrow();
@@ -1187,7 +1187,7 @@ impl Panel {
         }
     }
 
-    /// Colonne della versione Tauri: grafo (12 px per corsia), hash di 64 px, messaggio con i ref, autore di 140 px,
+    /// Colonne della 1.x: grafo (12 px per corsia), hash di 64 px, messaggio con i ref, autore di 140 px,
     /// data di 110 px, 10 px tra le colonne e 8 px ai lati.
     pub unsafe fn paint_log_row(&self, row: &RowPaint, palette: &Palette, fonts: &Fonts, scale: impl Fn(i32) -> i32) {
         let commits = self.commits.borrow();
@@ -1259,7 +1259,7 @@ impl Panel {
         text(dc, &commit.subject, &RECT { left, right, ..rect }, palette.fg, DT_LEFT | DT_END_ELLIPSIS);
     }
 
-    /// Dettagli come nella versione Tauri: oggetto in grassetto, etichette in una colonna larga quanto la più lunga,
+    /// Dettagli come nella 1.x: oggetto in grassetto, etichette in una colonna larga quanto la più lunga,
     /// hash in monospazio, titolo dei file in maiuscoletto e lettera di stato in monospazio grassetto.
     pub unsafe fn paint_detail_row(&self, row: &RowPaint, palette: &Palette, fonts: &Fonts, scale: impl Fn(i32) -> i32) {
         let rows = self.detail_rows.borrow();
@@ -1341,7 +1341,7 @@ impl Panel {
     }
 }
 
-/// Font del pannello inferiore: la versione Tauri usa 12 px nelle tab Git e Commit e nelle sotto-tab della Console.
+/// Font del pannello inferiore: la 1.x usa 12 px nelle tab Git e Commit e nelle sotto-tab della Console.
 #[derive(Clone, Copy)]
 pub struct Fonts {
     pub text: HFONT,
@@ -1409,7 +1409,7 @@ mod tests {
     }
 
     #[test]
-    fn formats_relative_times_like_the_tauri_version() {
+    fn formats_relative_times_like_version_1() {
         let now = 1_700_000_000;
         assert_eq!(relative_time(now - 20, now), "adesso");
         assert_eq!(relative_time(now - 120, now), "2 minuti fa");
@@ -1421,7 +1421,7 @@ mod tests {
     }
 
     #[test]
-    fn writes_the_command_log_like_the_tauri_version() {
+    fn writes_the_command_log_like_version_1() {
         let entry = |command: &str, code: Option<i32>, background: bool, stderr: &str| CommandLog { id: 0, command: command.into(), cwd: String::new(), code, duration_ms: 12, started_at: 0, stdout: "ok\n".into(), stderr: stderr.into(), background };
         let log = [entry("git status", Some(0), true, ""), entry("git push", Some(1), false, "rifiutato")];
         let (text, runs) = log_text(&log, false);
@@ -1460,7 +1460,7 @@ mod tests {
 }
 
 /// Il campo multiriga di Windows non mostra il testo di aiuto (EM_SETCUEBANNER vale solo su una riga):
-/// lo scrive questo subclass quando il messaggio è vuoto, come il placeholder della textarea Tauri.
+/// lo scrive questo subclass quando il messaggio è vuoto, come il placeholder della textarea della 1.x.
 unsafe extern "system" fn message_proc(hwnd: HWND, message: u32, wparam: usize, lparam: isize, _id: usize, muted: usize) -> isize {
     let result = DefSubclassProc(hwnd, message, wparam, lparam);
     if message == WM_PAINT && GetWindowTextLengthW(hwnd) == 0 {

@@ -1,4 +1,4 @@
-//! Invio come nella versione Tauri (CodeMirror): la riga nuova prende l'indentazione della precedente, un livello in
+//! Invio come nella 1.x (CodeMirror): la riga nuova prende l'indentazione della precedente, un livello in
 //! più dopo `{`, `[` o `(`; tra una parentesi aperta e la sua chiusa, la chiusa va su una riga sua.
 
 pub struct NewLine {

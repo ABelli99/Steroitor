@@ -1,15 +1,13 @@
 //! File cambiati in un commit, contenuto di un file a una revisione e history di un file,
 //! per la vista delle modifiche.
 
-use serde::Serialize;
 use std::path::Path;
 
 use super::parse::{parse_log, Commit, LOG_FORMAT};
 use super::runner::{native_path, repo_relative, Git};
 use crate::text::decode;
 
-#[derive(Serialize, Debug, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, PartialEq)]
 pub struct ChangedFile {
     pub path: String,
     pub old_path: Option<String>,
@@ -36,8 +34,7 @@ fn parse_name_status(root: &Path, raw: &str) -> Vec<ChangedFile> {
 }
 
 /// Un commit nella history di un file, con il percorso che il file aveva in quel commit.
-#[derive(Serialize, Debug)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug)]
 pub struct FileRevision {
     pub commit: Commit,
     pub path: String,
