@@ -1,12 +1,14 @@
 //! Risorse Android senza server: `R.<tipo>.<nome>` in Kotlin e Java e `@<tipo>/<nome>` negli XML delle risorse e nel
 //! manifest, completati e controllati con le risorse di tutti i moduli del progetto (cartelle `src/<set>/res`).
-use std::collections::{BTreeMap, BTreeSet};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use super::jvm_source::{is_ident, mask};
 use super::protocol::Diagnostic;
-use super::{position_of, Local};
+use super::{from_disk, position_of, DiskCache, Local};
 
 const SKIP_DIRS: [&str; 5] = ["build", "node_modules", "gradle", "intermediates", "generated"];
 const MAX_DEPTH: usize = 6;
@@ -42,11 +44,21 @@ pub fn project(path: &Path) -> Option<PathBuf> {
     Some(settings.unwrap_or(module).to_path_buf())
 }
 
-/// shortcut: rilegge le risorse a ogni controllo e completamento; con progetti molto grandi conviene una cache per cartella.
-pub fn index(project: &Path) -> Resources {
-    let mut resources = Resources::new();
-    visit(project, 0, &mut resources);
-    resources
+thread_local! {
+    static INDEX: DiskCache<Resources> = RefCell::default();
+}
+
+/// Le risorse del progetto, rilette solo dopo che i file sono cambiati (`forget`).
+pub fn index(project: &Path) -> Rc<Resources> {
+    from_disk(&INDEX, project, || {
+        let mut resources = Resources::new();
+        visit(project, 0, &mut resources);
+        resources
+    })
+}
+
+pub fn forget() {
+    INDEX.with_borrow_mut(HashMap::clear);
 }
 
 fn visit(dir: &Path, depth: usize, out: &mut Resources) {

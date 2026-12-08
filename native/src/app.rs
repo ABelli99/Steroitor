@@ -1378,6 +1378,7 @@ impl App {
     }
 
     fn on_files_changed(&self) {
+        self.plugins.files_changed();
         let (dirs, git_dirs) = self.changes.borrow().lock().map(|mut pending| std::mem::take(&mut *pending)).unwrap_or_default();
         let touched: Vec<PathBuf> = {
             let repos = self.repos.borrow();

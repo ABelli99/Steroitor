@@ -1,14 +1,25 @@
 //! Ctrl+click e Ctrl+B senza server, come nella 1.x: il simbolo porta alla sua dichiarazione nel file,
 //! un nome importato al file del modulo, un tag `app-…` al componente con quel `selector`. Nei `.component.html`
 //! i nomi si cercano nel `.component.ts` accanto.
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-use super::position_of;
 use super::script_names::{declarations, tokens, Kind, CLASS, DECLARATION};
+use super::{from_disk, position_of, DiskCache};
 
 const SCRIPT_EXTENSIONS: [&str; 6] = ["ts", "tsx", "js", "jsx", "mts", "mjs"];
 
+thread_local! {
+    static SELECTORS: DiskCache<Option<Jump>> = RefCell::default();
+}
+
+pub fn forget() {
+    SELECTORS.with_borrow_mut(HashMap::clear);
+}
+
+#[derive(Clone)]
 pub enum Jump {
     Here(usize),
     /// File e (riga, colonna UTF-16).
@@ -183,7 +194,13 @@ fn declares_selector(line: &str, selector: &str) -> bool {
     value.split(',').any(|part| part.trim() == selector)
 }
 
+/// Il componente con quel selector: cerca in tutto il progetto, quindi la risposta resta in cache finché i file non
+/// cambiano (`forget`).
 fn find_selector(root: &Path, selector: &str) -> Option<Jump> {
+    (*from_disk(&SELECTORS, &root.join(selector), || search_selector(root, selector))).clone()
+}
+
+fn search_selector(root: &Path, selector: &str) -> Option<Jump> {
     let matches = steroitor_core::fs::search_files(root.to_string_lossy().into_owned(), selector.to_string(), vec!["ts".into(), "js".into()]);
     let found = matches.into_iter().find(|candidate| declares_selector(&candidate.text, selector))?;
     let column = found.text.find(selector).map_or(0, |index| found.text[..index].encode_utf16().count());

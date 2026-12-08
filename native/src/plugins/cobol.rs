@@ -3,10 +3,12 @@
 //! copybook), tipi dalle PIC (VALUE, aritmetica, MOVE, SET … TO TRUE). Indentazione per aree A e B: dopo Invio,
 //! con Tab e riallineando END-IF, ELSE, WHEN… mentre si scrivono. Formato fisso, salvo `>>SOURCE FORMAT FREE`,
 //! `$SET SOURCEFORMAT"FREE"` o una DIVISION scritta prima della colonna 8.
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use super::protocol::Diagnostic;
+use super::{from_disk, DiskCache};
 use crate::lang::{COBOL_CONSTANTS, COBOL_KEYWORDS};
 
 const INDICATOR: usize = 6;
@@ -256,7 +258,7 @@ fn report(list: &mut Vec<Diagnostic>, token: &Token, error: bool, message: Strin
 
 /// Indicatore in colonna 7 e parole tagliate dalla colonna 72, solo nel formato fisso.
 fn column_problems(lines: &[Chars], list: &mut Vec<Diagnostic>) {
-    let id_area = lines.iter().any(|chars| starts_identification_area(chars));
+    let id_area = lines.iter().any(starts_identification_area);
     for (line, chars) in lines.iter().enumerate() {
         if let Some(&(ch, column)) = chars.get(INDICATOR) {
             if !matches!(ch, ' ' | '*' | '/' | '-' | '$' | 'D' | 'd') {
@@ -306,14 +308,26 @@ fn divisions(tokens: &[Token], list: &mut Vec<Diagnostic>) -> Vec<Option<usize>>
 }
 
 /// Il file del copybook `name`: nella cartella del sorgente o in una sua sottocartella dei copybook, poi lo stesso
-/// accanto alla cartella superiore; con o senza estensione.
+/// accanto alla cartella superiore; con o senza estensione. Fino a 60 percorsi provati: la risposta resta in cache
+/// finché i file non cambiano (`forget`).
 fn find_copybook(dir: &Path, name: &str) -> Option<PathBuf> {
     let name = name.trim_matches(|ch| ch == '"' || ch == '\'');
-    [Some(dir), dir.parent()]
-        .into_iter()
-        .flatten()
-        .flat_map(|base| COPY_DIRS.iter().flat_map(move |sub| COPY_EXTENSIONS.iter().map(move |extension| base.join(sub).join(format!("{name}{extension}")))))
-        .find(|path| path.is_file())
+    let found = from_disk(&COPYBOOKS, &dir.join(name), || {
+        [Some(dir), dir.parent()]
+            .into_iter()
+            .flatten()
+            .flat_map(|base| COPY_DIRS.iter().flat_map(move |sub| COPY_EXTENSIONS.iter().map(move |extension| base.join(sub).join(format!("{name}{extension}")))))
+            .find(|path| path.is_file())
+    });
+    (*found).clone()
+}
+
+thread_local! {
+    static COPYBOOKS: DiskCache<Option<PathBuf>> = RefCell::default();
+}
+
+pub fn forget() {
+    COPYBOOKS.with_borrow_mut(HashMap::clear);
 }
 
 /// Token dei copybook richiamati da `tokens` (COPY, EXEC SQL INCLUDE, -INC, ++INCLUDE), anche annidati.
