@@ -6,8 +6,6 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
-use notify_debouncer_mini::notify::RecommendedWatcher;
-use notify_debouncer_mini::Debouncer;
 use windows_sys::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE};
 use windows_sys::Win32::Graphics::Gdi::*;
@@ -301,7 +299,7 @@ pub struct App {
     explorer_visible: Cell<bool>,
     dragging: Cell<bool>,
     wrap: Cell<bool>,
-    watcher: RefCell<Option<Debouncer<RecommendedWatcher>>>,
+    watcher: RefCell<Option<steroitor_core::watch::Watch>>,
     /// Dal watcher: cartelle cambiate e repository con metadati Git cambiati.
     changes: RefCell<Changes>,
     /// I progetti della finestra, nell'ordine della barra: quello attivo vive nei campi qui sopra e ha il posto vuoto.
@@ -323,7 +321,7 @@ struct Parked {
     repos: Vec<Repo>,
     colors: FileColors,
     heads: HashMap<String, Option<String>>,
-    watcher: Option<Debouncer<RecommendedWatcher>>,
+    watcher: Option<steroitor_core::watch::Watch>,
     /// Le modifiche viste dal watcher mentre il progetto non è attivo aspettano qui.
     changes: Changes,
     panel: panel::ProjectState,

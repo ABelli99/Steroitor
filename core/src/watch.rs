@@ -3,8 +3,9 @@ use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use notify_debouncer_mini::notify::{RecommendedWatcher, RecursiveMode};
 use notify_debouncer_mini::{new_debouncer, DebounceEventResult, Debouncer};
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 const DEBOUNCE: Duration = Duration::from_millis(200);
@@ -126,15 +127,37 @@ fn changes_the_filter(path: &Path) -> bool {
     path.file_name().is_some_and(|name| name == ".gitignore" || name == ".git")
 }
 
+type Shared = Arc<Mutex<Option<Debouncer<RecommendedWatcher>>>>;
+
+/// Osservazione attiva di una cartella: finché esiste, i cambi arrivano a `on_change`.
+pub struct Watch {
+    _debouncer: Shared,
+}
+
+/// Osserva anche le cartelle dei metadati fuori da `root` (worktree), quelle già note e quelle nate dopo.
+/// Un worktree con i metadati spariti non deve impedire di osservare il resto.
+fn watch_outside(slot: &Weak<Mutex<Option<Debouncer<RecommendedWatcher>>>>, dirs: Vec<PathBuf>) {
+    let Some(slot) = slot.upgrade() else { return };
+    let Ok(mut debouncer) = slot.lock() else { return };
+    let Some(debouncer) = debouncer.as_mut() else { return };
+    for dir in dirs {
+        let _ = debouncer.watcher().watch(&dir, RecursiveMode::Recursive);
+    }
+}
+
 /// Cambi sotto `root`, a gruppi: i repository con metadati Git cambiati e le directory il cui contenuto è cambiato.
-pub fn watch(root: &Path, on_change: impl Fn(Vec<PathBuf>, Vec<String>) + Send + 'static) -> Result<Debouncer<RecommendedWatcher>, String> {
+pub fn watch(root: &Path, on_change: impl Fn(Vec<PathBuf>, Vec<String>) + Send + 'static) -> Result<Watch, String> {
     let mut filter = ChangeFilter::new(root);
-    let outside = filter.outside_dirs();
+    let mut watched: HashSet<PathBuf> = filter.outside_dirs().into_iter().collect();
+    let initial: Vec<PathBuf> = watched.iter().cloned().collect();
+    let shared: Shared = Arc::default();
+    // Debole: il debouncer possiede questa closure, un riferimento forte non lo lascerebbe mai chiudere.
+    let slot = Arc::downgrade(&shared);
     let mut debouncer = new_debouncer(DEBOUNCE, move |result: DebounceEventResult| {
         let Ok(events) = result else { return };
-        // shortcut: un worktree nato dopo l'apertura con i metadati fuori dalla cartella si vede solo riaprendola.
         if events.iter().any(|event| event.path.file_name().is_some_and(|name| name == ".git")) {
             filter = ChangeFilter::new(&filter.root);
+            watch_outside(&slot, filter.outside_dirs().into_iter().filter(|dir| watched.insert(dir.clone())).collect());
         }
         events.iter().filter(|event| changes_the_filter(&event.path)).for_each(|event| filter.forget(&event.path));
         let repos: BTreeSet<PathBuf> = events.iter().filter_map(|event| filter.changed_repo(&event.path)).collect();
@@ -145,11 +168,9 @@ pub fn watch(root: &Path, on_change: impl Fn(Vec<PathBuf>, Vec<String>) + Send +
     })
     .map_err(|e| e.to_string())?;
     debouncer.watcher().watch(root, RecursiveMode::Recursive).map_err(|e| e.to_string())?;
-    for dir in outside {
-        // Un worktree con i metadati spariti non deve impedire di osservare la cartella.
-        let _ = debouncer.watcher().watch(&dir, RecursiveMode::Recursive);
-    }
-    Ok(debouncer)
+    *shared.lock().map_err(|e| e.to_string())? = Some(debouncer);
+    watch_outside(&Arc::downgrade(&shared), initial);
+    Ok(Watch { _debouncer: shared })
 }
 
 #[cfg(test)]
@@ -268,5 +289,30 @@ mod tests {
         let src = root.join("src");
         let dirs = changed_dirs(&filter, [src.join("a.rs"), src.join("b.rs"), root.join("README.md")].into_iter());
         assert_eq!(dirs, vec![root.to_string_lossy().into_owned(), src.to_string_lossy().into_owned()]);
+    }
+
+    #[test]
+    fn a_worktree_created_after_opening_reports_its_commits() {
+        let git = |dir: &Path, args: &[&str]| {
+            let output = std::process::Command::new("git").args(["-c", "user.name=T", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]).args(args).current_dir(dir).output().unwrap();
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        };
+        let base = sandbox("worktree");
+        let (main, root) = (base.join("main"), base.join("aperta"));
+        std::fs::create_dir_all(&main).unwrap();
+        std::fs::create_dir_all(&root).unwrap();
+        git(&main, &["init", "-q", "-b", "main"]);
+        git(&main, &["commit", "-q", "--allow-empty", "-m", "init"]);
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let _watch = watch(&root, move |repos, _| repos.into_iter().for_each(|repo| sender.send(repo).unwrap())).unwrap();
+
+        let worktree = root.join("wt");
+        git(&main, &["worktree", "add", "-q", "-b", "wt", &worktree.to_string_lossy()]);
+        std::thread::sleep(Duration::from_millis(600));
+        while receiver.try_recv().is_ok() {}
+        git(&worktree, &["commit", "-q", "--allow-empty", "-m", "dal worktree"]);
+
+        let reported = std::iter::from_fn(|| receiver.recv_timeout(Duration::from_secs(5)).ok()).find(|repo| *repo == worktree);
+        assert_eq!(reported, Some(worktree));
     }
 }

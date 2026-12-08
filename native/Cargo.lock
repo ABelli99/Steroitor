@@ -599,7 +599,6 @@ name = "steroitor"
 version = "2.0.0"
 dependencies = [
  "cc",
- "notify-debouncer-mini",
  "serde",
  "serde_json",
  "similar",
