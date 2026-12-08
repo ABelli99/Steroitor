@@ -70,11 +70,19 @@ pub fn changed_dirs(filter: &ChangeFilter, paths: impl Iterator<Item = PathBuf>)
         .collect()
 }
 
+/// Un .gitignore cambiato o un repository nuovo (clonato o inizializzato dopo l'apertura) cambiano cosa ignorare.
+fn changes_the_filter(path: &Path) -> bool {
+    path.file_name().is_some_and(|name| name == ".gitignore" || name == ".git")
+}
+
 /// Cambi sotto `root`, a gruppi: i repository con metadati Git cambiati e le directory il cui contenuto è cambiato.
 pub fn watch(root: &Path, on_change: impl Fn(Vec<PathBuf>, Vec<String>) + Send + 'static) -> Result<Debouncer<RecommendedWatcher>, String> {
-    let filter = ChangeFilter::new(root);
+    let mut filter = ChangeFilter::new(root);
     let mut debouncer = new_debouncer(DEBOUNCE, move |result: DebounceEventResult| {
         let Ok(events) = result else { return };
+        if events.iter().any(|event| changes_the_filter(&event.path)) {
+            filter = ChangeFilter::new(&filter.root);
+        }
         let repos: BTreeSet<PathBuf> = events.iter().filter_map(|event| changed_repo(&filter.root, &event.path)).collect();
         let dirs = changed_dirs(&filter, events.into_iter().map(|event| event.path));
         if !repos.is_empty() || !dirs.is_empty() {
@@ -117,6 +125,13 @@ mod tests {
         assert!(!filter.is_relevant(&fe.join("dist").join("main.js")));
         assert!(filter.is_relevant(&fe.join("src").join("main.ts")));
         assert!(filter.is_relevant(&root.join("dist").join("notes.txt")));
+    }
+
+    #[test]
+    fn a_new_gitignore_or_repository_rebuilds_the_filter() {
+        assert!(changes_the_filter(Path::new(r"C:\p\web\.gitignore")));
+        assert!(changes_the_filter(Path::new(r"C:\p\nuovo\.git")));
+        assert!(!changes_the_filter(Path::new(r"C:\p\src\main.rs")));
     }
 
     #[test]

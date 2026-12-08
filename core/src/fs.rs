@@ -156,6 +156,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn creates_and_renames_without_overwriting() {
+        let base = std::env::temp_dir().join(format!("steroitor-fs-{}", std::process::id()));
+        fs::create_dir_all(&base).unwrap();
+        let parent = base.to_string_lossy().into_owned();
+
+        let file = create_file(parent.clone(), "a.txt".into()).unwrap();
+        assert!(create_file(parent.clone(), "a.txt".into()).is_err(), "un file esistente non si ricrea vuoto");
+        let dir = create_dir(parent.clone(), "cartella".into()).unwrap();
+        assert!(Path::new(&dir).is_dir());
+
+        assert!(rename_path(file.clone(), "cartella".into()).is_err(), "non si rinomina sopra un'altra voce");
+        let renamed = rename_path(file, "A.txt".into()).unwrap();
+        assert!(renamed.ends_with("A.txt"), "il solo cambio di maiuscole è ammesso");
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
     fn rejects_names_that_escape_the_parent() {
         for name in ["", " ", ".", "..", "a/b", "..\\x", "c:x", "a?b"] {
             assert!(validate_name(name).is_err(), "{name:?} dovrebbe essere rifiutato");

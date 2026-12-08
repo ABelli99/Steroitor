@@ -505,8 +505,7 @@ impl App {
             .borrow()
             .iter()
             .enumerate()
-            .filter(|(_, doc)| !doc.dirty)
-            .filter(|(_, doc)| doc.path.as_deref().is_some_and(|path| dirs.iter().any(|dir| path.parent() == Some(Path::new(dir))) && modified_time(path).is_some_and(|time| Some(time) != doc.modified)))
+            .filter(|(_, doc)| doc.changed_on_disk(&dirs))
             .map(|(index, _)| index)
             .collect();
         for index in changed {

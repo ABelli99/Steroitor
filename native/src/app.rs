@@ -180,6 +180,14 @@ impl Doc {
             None => format!("Senza titolo {}", self.untitled),
         }
     }
+
+    /// Il file sta in una delle cartelle cambiate e su disco è diverso da come l'abbiamo letto o salvato.
+    /// Una tab con modifiche non si tocca: si ricaricherebbe perdendole.
+    fn changed_on_disk(&self, dirs: &[String]) -> bool {
+        let Some(path) = self.path.as_deref().filter(|_| !self.dirty) else { return false };
+        let in_changed_dir = dirs.iter().any(|dir| path.parent() == Some(Path::new(dir)));
+        in_changed_dir && modified_time(path).is_some_and(|time| Some(time) != self.modified)
+    }
 }
 
 /// Annotazione di una riga: hash breve, data, autore.
@@ -1978,5 +1986,63 @@ impl App {
         // SAFETY: cursore di sistema.
         unsafe { SetCursor(LoadCursorW(std::ptr::null_mut(), cursor)) };
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn doc(path: Option<&Path>, dirty: bool) -> Doc {
+        Doc {
+            pointer: 0,
+            path: path.map(Path::to_path_buf),
+            untitled: 1,
+            encoding: "UTF-8".into(),
+            bom: false,
+            eol: 0,
+            language: lang::detect(Path::new("a.txt")),
+            dirty,
+            modified: path.and_then(modified_time),
+            stale: false,
+            anchor: 0,
+            caret: 0,
+            first_line: 0,
+            blame: Vec::new(),
+            placeholder: false,
+        }
+    }
+
+    #[test]
+    fn the_session_keeps_the_text_of_dirty_and_untitled_tabs_only() {
+        let (saved, edited) = (Path::new(r"C:\p\a.rs"), Path::new(r"C:\p\b.rs"));
+        let docs = [doc(Some(saved), false), doc(Some(edited), true), doc(None, true)];
+
+        let session = session_of(Some(PathBuf::from(r"C:\p")), &docs, 1, |_| "testo".into());
+
+        assert_eq!(session.files, vec![saved.to_path_buf(), edited.to_path_buf()]);
+        assert_eq!(session.active, 1);
+        let unsaved: Vec<Option<PathBuf>> = session.unsaved.iter().map(|tab| tab.path.clone()).collect();
+        assert_eq!(unsaved, vec![Some(edited.to_path_buf()), None]);
+        assert!(session.unsaved.iter().all(|tab| tab.content == "testo"));
+    }
+
+    #[test]
+    fn a_file_rewritten_on_disk_is_reloaded_only_without_local_edits() {
+        let dir = std::env::temp_dir().join(format!("steroitor-disk-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.txt");
+        std::fs::write(&file, "uno").unwrap();
+        let (mut clean, mut edited) = (doc(Some(&file), false), doc(Some(&file), true));
+        let dirs = [dir.to_string_lossy().into_owned()];
+        assert!(!clean.changed_on_disk(&dirs), "appena letto");
+
+        clean.modified = Some(SystemTime::UNIX_EPOCH);
+        edited.modified = Some(SystemTime::UNIX_EPOCH);
+
+        assert!(clean.changed_on_disk(&dirs));
+        assert!(!edited.changed_on_disk(&dirs));
+        assert!(!clean.changed_on_disk(&[r"C:\altrove".to_string()]));
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
