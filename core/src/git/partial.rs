@@ -69,7 +69,7 @@ mod tests {
         let git = git();
         let file = std::path::Path::new(&root).join("a.txt").to_string_lossy().into_owned();
         std::fs::write(&file, b"\xEF\xBB\xBFperch\xC3\xA9\n").unwrap();
-        git.stage(&root, &[file.clone()]).unwrap();
+        git.stage(&root, std::slice::from_ref(&file)).unwrap();
         git.commit(&root, "base").unwrap();
 
         let mut index = git.index_content(&root, &file).unwrap().unwrap();

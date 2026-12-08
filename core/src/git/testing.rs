@@ -65,7 +65,7 @@ pub fn write(root: &str, name: &str, content: &str) -> String {
 /// Scrive, mette in stage e committa un file; restituisce il percorso.
 pub fn commit_file(git: &Git, root: &str, name: &str, content: &str, message: &str) -> String {
     let path = write(root, name, content);
-    git.stage(root, &[path.clone()]).unwrap();
+    git.stage(root, std::slice::from_ref(&path)).unwrap();
     git.commit(root, message).unwrap();
     path
 }

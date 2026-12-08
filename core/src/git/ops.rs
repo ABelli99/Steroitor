@@ -190,13 +190,13 @@ mod tests {
 
         assert_eq!(status_of(&git, &root, &file), Some((FileStatus::Untracked, false, true)));
 
-        git.stage(&root, &[file.clone()]).unwrap();
+        git.stage(&root, std::slice::from_ref(&file)).unwrap();
         assert_eq!(status_of(&git, &root, &file), Some((FileStatus::Added, true, false)));
 
-        git.unstage(&root, &[file.clone()]).unwrap();
+        git.unstage(&root, std::slice::from_ref(&file)).unwrap();
         assert_eq!(status_of(&git, &root, &file), Some((FileStatus::Untracked, false, true)), "unstage senza HEAD");
 
-        git.stage(&root, &[file.clone()]).unwrap();
+        git.stage(&root, std::slice::from_ref(&file)).unwrap();
         git.commit(&root, "primo commit").unwrap();
         assert_eq!(status_of(&git, &root, &file), None);
 
@@ -206,8 +206,8 @@ mod tests {
         assert_eq!(git.head_content(&root, &file).unwrap().map(|f| f.content), Some("uno\n".into()));
 
         write(&root, "a.txt", "due\n");
-        git.stage(&root, &[file.clone()]).unwrap();
-        git.unstage(&root, &[file.clone()]).unwrap();
+        git.stage(&root, std::slice::from_ref(&file)).unwrap();
+        git.unstage(&root, std::slice::from_ref(&file)).unwrap();
         assert_eq!(status_of(&git, &root, &file), Some((FileStatus::Modified, false, true)), "unstage con HEAD");
 
         assert!(git.commit(&root, "   ").is_err());
@@ -227,13 +227,13 @@ mod tests {
 
         write(&root, "a.txt", "UNO
 ");
-        git.stage(&root, &[changed.clone()]).unwrap();
+        git.stage(&root, std::slice::from_ref(&changed)).unwrap();
         write(&root, "a.txt", "UNO di nuovo
 ");
         fs::remove_file(&gone).unwrap();
         let added = write(&root, "c.txt", "tre
 ");
-        git.stage(&root, &[added.clone()]).unwrap();
+        git.stage(&root, std::slice::from_ref(&added)).unwrap();
 
         git.rollback(&root, &[changed.clone(), gone.clone(), added.clone()]).unwrap();
         assert_eq!(fs::read_to_string(&changed).unwrap(), "uno
@@ -255,7 +255,7 @@ mod tests {
         write(&root, "a[1].txt", "due\n");
         write(&root, "a1.txt", "due\n");
 
-        git.rollback(&root, &[bracket.clone()]).unwrap();
+        git.rollback(&root, std::slice::from_ref(&bracket)).unwrap();
 
         assert_eq!(fs::read_to_string(&bracket).unwrap(), "uno\n");
         assert_eq!(fs::read_to_string(&plain).unwrap(), "due\n");
@@ -282,7 +282,7 @@ mod tests {
         let root = sandbox.repo("repo");
         let git = git();
         let old = write(&root, "a.txt", "uno\n");
-        git.stage(&root, &[old.clone()]).unwrap();
+        git.stage(&root, std::slice::from_ref(&old)).unwrap();
         git.commit(&root, "init").unwrap();
         git.text(Path::new(&root), &["mv", "a.txt", "b.txt"], false).unwrap();
 
@@ -322,11 +322,11 @@ mod tests {
         let root = sandbox.repo("repo");
         let git = git();
         let file = write(&root, "gone.txt", "x\n");
-        git.stage(&root, &[file.clone()]).unwrap();
+        git.stage(&root, std::slice::from_ref(&file)).unwrap();
         git.commit(&root, "init").unwrap();
 
         fs::remove_file(&file).unwrap();
-        git.stage(&root, &[file.clone()]).unwrap();
+        git.stage(&root, std::slice::from_ref(&file)).unwrap();
         assert_eq!(status_of(&git, &root, &file), Some((FileStatus::Deleted, true, false)));
     }
 
