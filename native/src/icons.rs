@@ -366,7 +366,7 @@ fn coverage(part: &Part, size: i32) -> Vec<u8> {
         let brush = LOGBRUSH { lbStyle: BS_SOLID, lbColor: 0xFFFFFF, lbHatch: 0 };
         let pen = ExtCreatePen((PS_GEOMETRIC | PS_ENDCAP_ROUND | PS_JOIN_ROUND) as u32, width, &brush, 0, std::ptr::null());
         let (old_pen, old_brush) = (SelectObject(dc, pen), SelectObject(dc, white));
-        SetPolyFillMode(dc, WINDING as i32);
+        SetPolyFillMode(dc, WINDING);
         BeginPath(dc);
         for segment in parse_path(part.d) {
             match segment {

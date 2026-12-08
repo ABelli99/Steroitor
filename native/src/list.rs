@@ -132,7 +132,7 @@ impl List {
                 nPos: self.top.get() as i32,
                 nTrackPos: 0,
             };
-            SetScrollInfo(self.hwnd, SB_VERT as i32, &info, 1);
+            SetScrollInfo(self.hwnd, SB_VERT, &info, 1);
         }
     }
 
@@ -259,15 +259,15 @@ unsafe extern "system" fn list_proc(hwnd: HWND, message: u32, wparam: WPARAM, lp
             let mut info: SCROLLINFO = std::mem::zeroed();
             info.cbSize = std::mem::size_of::<SCROLLINFO>() as u32;
             info.fMask = SIF_TRACKPOS;
-            GetScrollInfo(hwnd, SB_VERT as i32, &mut info);
+            GetScrollInfo(hwnd, SB_VERT, &mut info);
             let top = list.top.get() as isize;
             let page = list.visible_rows() as isize;
             let target = match (wparam & 0xFFFF) as i32 {
-                x if x == SB_LINEUP as i32 => top - 1,
-                x if x == SB_LINEDOWN as i32 => top + 1,
-                x if x == SB_PAGEUP as i32 => top - page,
-                x if x == SB_PAGEDOWN as i32 => top + page,
-                x if x == SB_THUMBTRACK as i32 || x == SB_THUMBPOSITION as i32 => info.nTrackPos as isize,
+                x if x == SB_LINEUP => top - 1,
+                x if x == SB_LINEDOWN => top + 1,
+                x if x == SB_PAGEUP => top - page,
+                x if x == SB_PAGEDOWN => top + page,
+                x if x == SB_THUMBTRACK || x == SB_THUMBPOSITION => info.nTrackPos as isize,
                 _ => top,
             };
             list.scroll_to(target);

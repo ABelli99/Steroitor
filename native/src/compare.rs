@@ -690,7 +690,7 @@ impl Compare {
             let left = row.rect.left + self.scale(10);
             text(dc, &commit.subject, &RECT { left, top: row.rect.top + self.scale(2), right: row.rect.right - self.scale(8), bottom: middle }, palette.fg, DT_LEFT | DT_END_ELLIPSIS);
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_secs() as i64);
-            let meta = format!("{} · {} · {}", commit.short_hash, commit.author, crate::panel::relative_time(commit.timestamp, now));
+            let meta = format!("{} · {} · {}", commit.short_hash, commit.author, crate::time::relative_time(commit.timestamp, now));
             text(dc, &meta, &RECT { left, top: middle, right: row.rect.right - self.scale(8), bottom: row.rect.bottom - self.scale(2) }, palette.muted, DT_LEFT | DT_END_ELLIPSIS);
             return;
         }

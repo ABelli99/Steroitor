@@ -57,7 +57,7 @@ fn send(hwnd: HWND, message: u32, wparam: usize, lparam: isize) -> isize {
 impl Explorer {
     pub fn create(parent: HWND, instance: HINSTANCE, palette: &Palette) -> Explorer {
         let class = wide("SysTreeView32");
-        let style = WS_CHILD | WS_VISIBLE | WS_TABSTOP | (TVS_HASBUTTONS | TVS_LINESATROOT | TVS_SHOWSELALWAYS | TVS_FULLROWSELECT) as u32;
+        let style = WS_CHILD | WS_VISIBLE | WS_TABSTOP | (TVS_HASBUTTONS | TVS_LINESATROOT | TVS_SHOWSELALWAYS | TVS_FULLROWSELECT);
         // SAFETY: creazione di un controllo figlio della finestra principale.
         let hwnd = unsafe {
             let controls = INITCOMMONCONTROLSEX { dwSize: std::mem::size_of::<INITCOMMONCONTROLSEX>() as u32, dwICC: ICC_TREEVIEW_CLASSES };
@@ -92,7 +92,7 @@ impl Explorer {
     }
 
     pub fn set_image_list(&self, list: HIMAGELIST) {
-        send(self.hwnd(), TVM_SETIMAGELIST, TVSIL_NORMAL as usize, list as isize);
+        send(self.hwnd(), TVM_SETIMAGELIST, TVSIL_NORMAL as usize, list);
     }
 
     pub fn root(&self) -> Option<PathBuf> {
@@ -100,7 +100,7 @@ impl Explorer {
     }
 
     pub fn set_root(&self, root: Option<&Path>) {
-        send(self.hwnd(), TVM_DELETEITEM, 0, TVI_ROOT as isize);
+        send(self.hwnd(), TVM_DELETEITEM, 0, TVI_ROOT);
         self.nodes.borrow_mut().clear();
         *self.root.borrow_mut() = root.map(Path::to_path_buf);
         if let Some(root) = root {
@@ -171,7 +171,7 @@ impl Explorer {
 
     fn children(&self, parent: HTREEITEM) -> Vec<HTREEITEM> {
         let mut items = Vec::new();
-        let mut item = send(self.hwnd(), TVM_GETNEXTITEM, TVGN_CHILD as usize, parent as isize) as HTREEITEM;
+        let mut item = send(self.hwnd(), TVM_GETNEXTITEM, TVGN_CHILD as usize, parent) as HTREEITEM;
         while item != 0 {
             items.push(item);
             item = send(self.hwnd(), TVM_GETNEXTITEM, TVGN_NEXT as usize, item as isize) as HTREEITEM;
@@ -198,7 +198,7 @@ impl Explorer {
             .collect();
         for (item, path) in &existing {
             if !entries.iter().any(|entry| Path::new(&entry.path) == path) {
-                send(self.hwnd(), TVM_DELETEITEM, 0, *item as isize);
+                send(self.hwnd(), TVM_DELETEITEM, 0, *item);
             }
         }
         let mut previous = TVI_FIRST;
@@ -232,13 +232,13 @@ impl Explorer {
             let folder = self.nodes.borrow().iter().position(|node| node.path == parent && node.item != 0);
             if let Some(index) = folder {
                 self.load(index);
-                send(self.hwnd(), TVM_EXPAND, TVE_EXPAND as usize, self.nodes.borrow()[index].item as isize);
+                send(self.hwnd(), TVM_EXPAND, TVE_EXPAND as usize, self.nodes.borrow()[index].item);
             }
         }
         let item = self.nodes.borrow().iter().find(|node| node.path == path && node.item != 0).map(|node| node.item);
         if let Some(item) = item {
-            send(self.hwnd(), TVM_SELECTITEM, TVGN_CARET as usize, item as isize);
-            send(self.hwnd(), TVM_ENSUREVISIBLE, 0, item as isize);
+            send(self.hwnd(), TVM_SELECTITEM, TVGN_CARET as usize, item);
+            send(self.hwnd(), TVM_ENSUREVISIBLE, 0, item);
         }
     }
 
@@ -256,7 +256,7 @@ impl Explorer {
     pub fn collapse_all(&self) {
         let items: Vec<HTREEITEM> = self.nodes.borrow().iter().filter(|node| node.is_dir && node.item != 0).map(|node| node.item).collect();
         for item in items {
-            send(self.hwnd(), TVM_EXPAND, TVE_COLLAPSE as usize, item as isize);
+            send(self.hwnd(), TVM_EXPAND, TVE_COLLAPSE as usize, item);
         }
     }
 
@@ -290,7 +290,7 @@ impl Explorer {
             TVN_ITEMEXPANDEDW => {
                 let top = self.top_before_expand.replace(0);
                 if top != 0 {
-                    send(self.hwnd(), TVM_SELECTITEM, TVGN_FIRSTVISIBLE as usize, top as isize);
+                    send(self.hwnd(), TVM_SELECTITEM, TVGN_FIRSTVISIBLE as usize, top);
                 }
                 (0, None)
             }
@@ -298,14 +298,14 @@ impl Explorer {
             NM_CLICK => {
                 let (item, on_button) = self.hit_at_cursor();
                 let Some(index) = self.node_of(item).filter(|_| !on_button) else { return (0, None) };
-                send(self.hwnd(), TVM_SELECTITEM, TVGN_CARET as usize, item as isize);
+                send(self.hwnd(), TVM_SELECTITEM, TVGN_CARET as usize, item);
                 let (is_dir, path) = {
                     let node = &self.nodes.borrow()[index];
                     (node.is_dir, node.path.clone())
                 };
                 if is_dir {
                     self.load(index);
-                    send(self.hwnd(), TVM_EXPAND, TVE_TOGGLE as usize, item as isize);
+                    send(self.hwnd(), TVM_EXPAND, TVE_TOGGLE as usize, item);
                     return (1, None);
                 }
                 (1, Some(Action::Open(path)))
@@ -318,7 +318,7 @@ impl Explorer {
                 };
                 if is_dir {
                     self.load(index);
-                    send(self.hwnd(), TVM_EXPAND, TVE_TOGGLE as usize, item as isize);
+                    send(self.hwnd(), TVM_EXPAND, TVE_TOGGLE as usize, item);
                     return (1, None);
                 }
                 (1, Some(Action::Open(path)))
@@ -326,7 +326,7 @@ impl Explorer {
             NM_RCLICK => {
                 let item = self.item_at_cursor();
                 if item != 0 {
-                    send(self.hwnd(), TVM_SELECTITEM, TVGN_CARET as usize, item as isize);
+                    send(self.hwnd(), TVM_SELECTITEM, TVGN_CARET as usize, item);
                 }
                 (1, self.context_menu(owner, self.node_of(item), in_repo))
             }

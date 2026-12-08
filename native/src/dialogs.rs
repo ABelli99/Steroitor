@@ -147,7 +147,7 @@ pub fn clipboard_text(owner: HWND) -> Option<String> {
         if OpenClipboard(owner) == 0 {
             return None;
         }
-        let memory = GetClipboardData(CF_UNICODETEXT as u32);
+        let memory = GetClipboardData(CF_UNICODETEXT);
         let source = if memory.is_null() { std::ptr::null() } else { GlobalLock(memory) as *const u16 };
         let text = (!source.is_null()).then(|| {
             let length = (0..).take_while(|&index| *source.add(index) != 0).count();

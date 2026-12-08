@@ -8,6 +8,7 @@ mod dialogs;
 mod diff;
 mod explorer;
 mod find;
+mod fonts;
 mod git;
 mod indent;
 mod hunks;
@@ -29,6 +30,7 @@ mod session;
 mod settings_page;
 mod terminal;
 mod theme;
+mod time;
 mod vt;
 
 use std::path::PathBuf;

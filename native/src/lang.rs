@@ -247,21 +247,6 @@ pub fn detect(path: &std::path::Path) -> &'static Language {
     BY_EXTENSION.iter().find(|(extensions, _)| extensions.contains(&extension)).map_or(&PLAIN, |(_, language)| language)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::path::Path;
-
-    #[test]
-    fn detects_by_extension_ignoring_case() {
-        assert_eq!(detect(Path::new("C:\\src\\Main.JAVA")).name, "Java");
-        assert_eq!(detect(Path::new("app.component.ts")).name, "TypeScript");
-        assert_eq!(detect(Path::new("build.gradle.kts")).name, "Kotlin");
-        assert_eq!(detect(Path::new("main.dart")).name, "Dart");
-        assert_eq!(detect(Path::new(".gitconfig")).name, "Properties / INI");
-        assert_eq!(detect(Path::new("README")).name, "Testo semplice");
-    }
-}
 
 extern "C" {
     fn steroitor_create_lexer(name: *const std::ffi::c_char) -> *mut std::ffi::c_void;
@@ -309,4 +294,20 @@ pub fn apply_styles(sci: &Sci, language: &Language, palette: &Palette, font_frac
     }
     let width = sci.call_str(SCI_TEXTWIDTH, STYLE_LINENUMBER, "_99999");
     sci.call(SCI_SETMARGINWIDTHN, 0, width);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn detects_by_extension_ignoring_case() {
+        assert_eq!(detect(Path::new("C:\\src\\Main.JAVA")).name, "Java");
+        assert_eq!(detect(Path::new("app.component.ts")).name, "TypeScript");
+        assert_eq!(detect(Path::new("build.gradle.kts")).name, "Kotlin");
+        assert_eq!(detect(Path::new("main.dart")).name, "Dart");
+        assert_eq!(detect(Path::new(".gitconfig")).name, "Properties / INI");
+        assert_eq!(detect(Path::new("README")).name, "Testo semplice");
+    }
 }

@@ -87,12 +87,8 @@ const CONTEXT: usize = 3;
 /// Righe da nascondere per mostrare solo le zone cambiate: quelle uguali a più di CONTEXT righe da una modifica.
 pub fn hidden_lines(kinds: &[Kind]) -> Vec<bool> {
     let mut hidden = vec![true; kinds.len()];
-    for (line, kind) in kinds.iter().enumerate() {
-        if *kind != Kind::Same {
-            for near in line.saturating_sub(CONTEXT)..(line + CONTEXT + 1).min(kinds.len()) {
-                hidden[near] = false;
-            }
-        }
+    for (line, _) in kinds.iter().enumerate().filter(|(_, kind)| **kind != Kind::Same) {
+        hidden[line.saturating_sub(CONTEXT)..(line + CONTEXT + 1).min(kinds.len())].fill(false);
     }
     hidden
 }

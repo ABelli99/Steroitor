@@ -8,9 +8,8 @@ use std::path::{Path, PathBuf};
 use steroitor_core::git::graph::{layout_graph, GraphRow, Half};
 use steroitor_core::git::parse::{Commit, FileStatus, RepoStatus};
 use steroitor_core::git::runner::CommandLog;
-use windows_sys::Win32::Foundation::{FILETIME, HINSTANCE, HWND, POINT, RECT, SYSTEMTIME};
+use windows_sys::Win32::Foundation::{HINSTANCE, HWND, POINT, RECT};
 use windows_sys::Win32::Graphics::Gdi::*;
-use windows_sys::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
 use windows_sys::Win32::UI::Controls::SetWindowTheme;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetFocus;
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
@@ -22,6 +21,8 @@ use crate::paint::{fill, frame, round_rect, text, text_width};
 use crate::sci::*;
 use crate::terminal::Terminal;
 use crate::theme::Palette;
+use crate::fonts::Fonts;
+use crate::time::{absolute_time, local_clock, now, relative_time};
 
 pub const HEADER: i32 = 28;
 const REPO_ROW: i32 = 30;
@@ -225,46 +226,6 @@ fn rgb(hex: u32) -> u32 {
     ((hex & 0xFF) << 16) | (hex & 0xFF00) | ((hex >> 16) & 0xFF)
 }
 
-fn local_system_time(timestamp: i64) -> Option<SYSTEMTIME> {
-    let ticks = (timestamp.max(0) as u64) * 10_000_000 + 116_444_736_000_000_000;
-    let file_time = FILETIME { dwLowDateTime: ticks as u32, dwHighDateTime: (ticks >> 32) as u32 };
-    // SAFETY: strutture locali inizializzate; fuso orario corrente del sistema.
-    unsafe {
-        let (mut utc, mut local): (SYSTEMTIME, SYSTEMTIME) = (std::mem::zeroed(), std::mem::zeroed());
-        if FileTimeToSystemTime(&file_time, &mut utc) == 0 || SystemTimeToTzSpecificLocalTime(std::ptr::null(), &utc, &mut local) == 0 {
-            return None;
-        }
-        Some(local)
-    }
-}
-
-/// Data e ora locali di un timestamp Unix, come `14/11/2026 12:30`.
-pub fn local_time(timestamp: i64) -> String {
-    local_system_time(timestamp).map_or_else(String::new, |local| format!("{:02}/{:02}/{} {:02}:{:02}", local.wDay, local.wMonth, local.wYear, local.wHour, local.wMinute))
-}
-
-/// Data e ora come `toLocaleString("it-IT", { dateStyle: "medium", timeStyle: "short" })` della 1.x: `14 nov 2026, 12:30`.
-pub fn absolute_time(timestamp: i64) -> String {
-    const MONTHS: [&str; 12] = ["gen", "feb", "mar", "apr", "mag", "giu", "lug", "ago", "set", "ott", "nov", "dic"];
-    local_system_time(timestamp).map_or_else(String::new, |local| {
-        format!("{} {} {}, {:02}:{:02}", local.wDay, MONTHS[usize::from(local.wMonth.clamp(1, 12)) - 1], local.wYear, local.wHour, local.wMinute)
-    })
-}
-
-/// Ora locale (ore:minuti:secondi) di un istante in millisecondi dall'epoca Unix.
-fn local_clock(milliseconds: u128) -> String {
-    let ticks = (milliseconds as u64) * 10_000 + 116_444_736_000_000_000;
-    let file_time = FILETIME { dwLowDateTime: ticks as u32, dwHighDateTime: (ticks >> 32) as u32 };
-    // SAFETY: strutture locali inizializzate; fuso orario corrente del sistema.
-    unsafe {
-        let (mut utc, mut local): (SYSTEMTIME, SYSTEMTIME) = (std::mem::zeroed(), std::mem::zeroed());
-        if FileTimeToSystemTime(&file_time, &mut utc) == 0 || SystemTimeToTzSpecificLocalTime(std::ptr::null(), &utc, &mut local) == 0 {
-            return String::new();
-        }
-        format!("{:02}:{:02}:{:02}", local.wHour, local.wMinute, local.wSecond)
-    }
-}
-
 /// Testo del log e tratti da colorare (inizio, lunghezza, stile), in byte.
 fn log_text(log: &[CommandLog], background: bool) -> (String, Vec<(usize, usize, usize)>) {
     let mut text = String::new();
@@ -291,40 +252,6 @@ fn log_text(log: &[CommandLog], background: bool) -> (String, Vec<(usize, usize,
         text.push_str("Nessun comando eseguito.");
     }
     (text, runs)
-}
-
-fn now() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_secs() as i64)
-}
-
-/// Tempo trascorso in italiano, come `Intl.RelativeTimeFormat("it", { numeric: "auto" })` della 1.x.
-pub fn relative_time(timestamp: i64, now: i64) -> String {
-    const UNITS: [(i64, &str, &str, &str); 6] = [
-        (31_536_000, "anno", "anni", "l'anno scorso"),
-        (2_592_000, "mese", "mesi", "il mese scorso"),
-        (604_800, "settimana", "settimane", "la settimana scorsa"),
-        (86_400, "giorno", "giorni", "ieri"),
-        (3_600, "ora", "ore", ""),
-        (60, "minuto", "minuti", ""),
-    ];
-    let elapsed = now - timestamp;
-    for (seconds, one, many, last) in UNITS {
-        if elapsed.abs() < seconds {
-            continue;
-        }
-        let count = (elapsed as f64 / seconds as f64).round() as i64;
-        if count < 0 {
-            let count = -count;
-            return format!("tra {count} {}", if count == 1 { one } else { many });
-        }
-        return match count {
-            1 if !last.is_empty() => last.to_string(),
-            2 if seconds == 86_400 => "l'altro ieri".to_string(),
-            1 => format!("1 {one} fa"),
-            _ => format!("{count} {many} fa"),
-        };
-    }
-    "adesso".to_string()
 }
 
 /// Etichetta e tipo di un ref del log: `HEAD -> main` diventa `main`, i tag perdono `tag: `.
@@ -1339,84 +1266,9 @@ impl Panel {
     }
 }
 
-/// Font del pannello inferiore: la 1.x usa 12 px nelle tab Git e Commit e nelle sotto-tab della Console.
-#[derive(Clone, Copy)]
-pub struct Fonts {
-    pub text: HFONT,
-    pub bold: HFONT,
-    pub mono: HFONT,
-    pub mono_bold: HFONT,
-    /// Titoli in maiuscoletto (11 px, semibold).
-    pub section: HFONT,
-    /// Ref nel log (11 px).
-    pub badge: HFONT,
-    /// Scorciatoie dell'editor vuoto (11 px, monospazio).
-    pub kbd: HFONT,
-    /// "Nessun file aperto" (15 px).
-    pub title: HFONT,
-}
-
-impl Fonts {
-    pub const NONE: Fonts = Fonts {
-        text: std::ptr::null_mut(),
-        bold: std::ptr::null_mut(),
-        mono: std::ptr::null_mut(),
-        mono_bold: std::ptr::null_mut(),
-        section: std::ptr::null_mut(),
-        badge: std::ptr::null_mut(),
-        kbd: std::ptr::null_mut(),
-        title: std::ptr::null_mut(),
-    };
-
-    pub unsafe fn create(scale: impl Fn(i32) -> i32) -> Fonts {
-        let font = |px: i32, weight: i32, face: &str| {
-            let face = wide(face);
-            CreateFontW(-scale(px), 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET as u32, 0, 0, CLEARTYPE_QUALITY as u32, 0, face.as_ptr())
-        };
-        Fonts {
-            text: font(12, 400, "Segoe UI"),
-            bold: font(12, 600, "Segoe UI"),
-            mono: font(12, 400, "Cascadia Mono"),
-            mono_bold: font(12, 700, "Cascadia Mono"),
-            section: font(11, 600, "Segoe UI"),
-            badge: font(11, 400, "Segoe UI"),
-            kbd: font(11, 400, "Cascadia Mono"),
-            title: font(15, 400, "Segoe UI"),
-        }
-    }
-
-    pub unsafe fn delete(&self) {
-        for font in [self.text, self.bold, self.mono, self.mono_bold, self.section, self.badge, self.kbd, self.title] {
-            if !font.is_null() {
-                DeleteObject(font);
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn formats_local_dates() {
-        let formatted = local_time(1_700_000_000);
-        assert_eq!(formatted.len(), "14/11/2023 22:13".len());
-        assert!(formatted.contains("/11/2023"));
-        assert!(absolute_time(1_700_000_000).starts_with("14 nov 2023, ") || absolute_time(1_700_000_000).starts_with("15 nov 2023, "));
-    }
-
-    #[test]
-    fn formats_relative_times_like_version_1() {
-        let now = 1_700_000_000;
-        assert_eq!(relative_time(now - 20, now), "adesso");
-        assert_eq!(relative_time(now - 120, now), "2 minuti fa");
-        assert_eq!(relative_time(now - 3_600, now), "1 ora fa");
-        assert_eq!(relative_time(now - 86_400, now), "ieri");
-        assert_eq!(relative_time(now - 2 * 86_400, now), "l'altro ieri");
-        assert_eq!(relative_time(now - 5 * 86_400, now), "5 giorni fa");
-        assert_eq!(relative_time(now - 40_000_000, now), "l'anno scorso");
-    }
 
     #[test]
     fn writes_the_command_log_like_version_1() {
