@@ -40,11 +40,6 @@ const BUTTON_ROW: i32 = 36;
 const LIST_HEADER: i32 = 28;
 const LANE: i32 = 12;
 const CHECKBOX: i32 = 14;
-const SCI_SETREADONLY: u32 = 2171;
-const SCI_SETUNDOCOLLECTION: u32 = 2012;
-const SCI_DOCUMENTEND: u32 = 2318;
-const SCI_STARTSTYLING: u32 = 2032;
-const SCI_SETSTYLING: u32 = 2033;
 /// Righe della Console: sotto-tab (Comandi Git, terminali, + Terminale) e barra del log dei comandi.
 const CONSOLE_ROW: i32 = 26;
 /// Voci del log dei comandi tenute per progetto.

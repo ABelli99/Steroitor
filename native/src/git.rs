@@ -17,7 +17,8 @@ const LOG_COMMITS: u32 = 1000;
 pub enum Event {
     Status(PathBuf, Result<RepoStatus, String>),
     Branches(PathBuf, Vec<Branch>),
-    Head(PathBuf, Option<String>),
+    /// File, contenuto in HEAD, generazione della richiesta (vedi `App::head_generation`).
+    Head(PathBuf, Option<String>, u64),
     /// Un'operazione voluta dall'utente (pull, checkout, …): l'errore va mostrato.
     Finished(PathBuf, Result<(), String>),
     Log(PathBuf, Result<Vec<Commit>, String>),
@@ -47,11 +48,20 @@ pub struct Worker {
     events: Arc<Mutex<Vec<Event>>>,
     /// I comandi git eseguiti, in attesa che la Console li mostri.
     log: Arc<Mutex<Vec<CommandLog>>>,
+    /// Repository con un refresh in corso → se ne serve un altro appena finisce.
+    refreshing: Arc<Mutex<HashMap<PathBuf, bool>>>,
 }
 
 impl Worker {
     pub fn new(hwnd: HWND) -> Worker {
-        Worker { hwnd: hwnd as usize, events: Arc::default(), log: Arc::default() }
+        Worker { hwnd: hwnd as usize, events: Arc::default(), log: Arc::default(), refreshing: Arc::default() }
+    }
+
+    fn deliver(&self, event: Event) {
+        if let Ok(mut events) = self.events.lock() {
+            events.push(event);
+        }
+        Self::post(self.hwnd, WM_GIT_EVENT);
     }
 
     fn post(hwnd: usize, message: u32) {
@@ -82,12 +92,8 @@ impl Worker {
     pub fn spawn(&self, job: impl FnOnce(&Git) -> Event + Send + 'static) {
         let worker = self.clone();
         std::thread::spawn(move || {
-            let git = worker.git();
-            let event = job(&git);
-            if let Ok(mut events) = worker.events.lock() {
-                events.push(event);
-            }
-            Self::post(worker.hwnd, WM_GIT_EVENT);
+            let event = job(&worker.git());
+            worker.deliver(event);
         });
     }
 
@@ -165,18 +171,53 @@ impl Worker {
         });
     }
 
+    /// Status e branch del repository. Un solo giro alla volta per repository: le richieste che arrivano intanto
+    /// ne fanno ripartire uno alla fine, così un risultato vecchio non arriva mai dopo uno nuovo.
     pub fn refresh(&self, root: &Path) {
-        let path = root.to_path_buf();
-        self.spawn(move |git| Event::Status(path.clone(), git.status(&path.to_string_lossy())));
-        let path = root.to_path_buf();
-        self.spawn(move |git| Event::Branches(path.clone(), git.branches(&path.to_string_lossy()).unwrap_or_default()));
+        if !self.start_refresh(root) {
+            return;
+        }
+        let (worker, root) = (self.clone(), root.to_path_buf());
+        std::thread::spawn(move || {
+            let git = worker.git();
+            loop {
+                let path = root.to_string_lossy();
+                worker.deliver(Event::Status(root.clone(), git.status(&path)));
+                worker.deliver(Event::Branches(root.clone(), git.branches(&path).unwrap_or_default()));
+                if !worker.finish_refresh(&root) {
+                    break;
+                }
+            }
+        });
     }
 
-    pub fn head(&self, root: &Path, file: &Path) {
+    /// true se il refresh va lanciato; altrimenti quello in corso ripartirà.
+    fn start_refresh(&self, root: &Path) -> bool {
+        let Ok(mut refreshing) = self.refreshing.lock() else { return true };
+        if let Some(again) = refreshing.get_mut(root) {
+            *again = true;
+            return false;
+        }
+        refreshing.insert(root.to_path_buf(), false);
+        true
+    }
+
+    /// true se nel frattempo è stato chiesto un altro refresh.
+    fn finish_refresh(&self, root: &Path) -> bool {
+        let Ok(mut refreshing) = self.refreshing.lock() else { return false };
+        if refreshing.get(root).copied().unwrap_or(false) {
+            refreshing.insert(root.to_path_buf(), false);
+            return true;
+        }
+        refreshing.remove(root);
+        false
+    }
+
+    pub fn head(&self, root: &Path, file: &Path, generation: u64) {
         let (root, file) = (root.to_path_buf(), file.to_path_buf());
         self.spawn(move |git| {
             let content = git.head_content(&root.to_string_lossy(), &file.to_string_lossy()).ok().flatten().map(|file| file.content);
-            Event::Head(file, content)
+            Event::Head(file, content, generation)
         });
     }
 
@@ -285,6 +326,18 @@ pub fn line_changes(head: &str, current: &str) -> LineChanges {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refreshes_asked_during_a_running_one_collapse_into_one_more_round() {
+        let worker = Worker::new(std::ptr::null_mut());
+        let root = Path::new(r"C:\repo");
+        assert!(worker.start_refresh(root));
+        assert!(!worker.start_refresh(root));
+        assert!(!worker.start_refresh(root));
+        assert!(worker.finish_refresh(root), "un giro in più per le richieste arrivate intanto");
+        assert!(!worker.finish_refresh(root));
+        assert!(worker.start_refresh(root), "finito, il prossimo riparte");
+    }
 
     #[test]
     fn a_sibling_folder_with_the_same_prefix_is_not_inside_the_repository() {

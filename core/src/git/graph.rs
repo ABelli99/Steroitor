@@ -1,4 +1,4 @@
-//! Corsie del grafo dei commit (stesso algoritmo di `src/lib/git/graph.ts`).
+//! Corsie del grafo dei commit.
 //! Ogni corsia "aspetta" l'hash del prossimo commit che la continua (il primo parent);
 //! i parent aggiuntivi dei merge aprono o raggiungono altre corsie.
 

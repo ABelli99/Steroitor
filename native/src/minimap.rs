@@ -16,13 +16,6 @@ pub const WM_MINIMAP_LINE: u32 = WM_APP + 40;
 pub const WIDTH: i32 = 110;
 /// Caratteri a 1,5 punti (centesimi di punto per SCI_STYLESETSIZEFRACTIONAL).
 const FONT_FRACTION: isize = 150;
-const SCI_POSITIONFROMPOINT: u32 = 2022;
-const SCI_GETLINECOUNT: u32 = 2154;
-const SCI_LINESONSCREEN: u32 = 2370;
-const SCI_DOCLINEFROMVISIBLE: u32 = 2221;
-const SCI_SETVSCROLLBAR: u32 = 2280;
-const SCI_SETHSCROLLBAR: u32 = 2130;
-const SCI_SETCARETSTYLE: u32 = 2512;
 
 pub struct Minimap {
     pub sci: Sci,

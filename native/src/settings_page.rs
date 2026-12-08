@@ -7,7 +7,6 @@ use steroitor_core::shells::Shell;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetFocus, GetKeyState, SetFocus, VK_ESCAPE, VK_RETURN, VK_SHIFT, VK_TAB};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
@@ -93,11 +92,6 @@ fn format_field(value: f64) -> String {
     if value.fract() == 0.0 { format!("{value:.0}") } else { format!("{value}") }
 }
 
-fn scaled(hwnd: HWND, value: i32) -> i32 {
-    // SAFETY: lettura dei DPI di una finestra valida.
-    value * unsafe { GetDpiForWindow(hwnd) } as i32 / 96
-}
-
 /// Testo a capo dentro `rect` (solo la larghezza conta); con `draw` falso misura soltanto. Restituisce l'altezza.
 unsafe fn wrapped(dc: HDC, value: &str, rect: &RECT, color: u32, draw: bool) -> i32 {
     let mut chars: Vec<u16> = value.encode_utf16().collect();
@@ -127,7 +121,7 @@ unsafe fn checkbox(dc: HDC, palette: &Palette, left: i32, row: &RECT, label: &st
 
 /// Scheda di un plugin da `top`; con `draw` falso misura soltanto. Restituisce dove finisce.
 unsafe fn plugin_card(dc: HDC, hwnd: HWND, page: &Page, index: usize, area: &RECT, draw: bool, hits: &mut Vec<(RECT, Hit)>) -> i32 {
-    let s = |value: i32| scaled(hwnd, value);
+    let s = |value: i32| crate::paint::scale(hwnd, value);
     let palette = &page.palette;
     let plugin = &PLUGINS[index];
     let (enabled, options) = &page.plugins[index];
@@ -186,7 +180,7 @@ unsafe fn paint(hwnd: HWND, page: &mut Page) {
     let dc = CreateCompatibleDC(target);
     let bitmap = CreateCompatibleBitmap(target, client.right, client.bottom);
     let old_bitmap = SelectObject(dc, bitmap);
-    let s = |value: i32| scaled(hwnd, value);
+    let s = |value: i32| crate::paint::scale(hwnd, value);
     let palette = page.palette;
     let previous = SelectObject(dc, crate::dialogs::font_of(hwnd));
     SetBkMode(dc, TRANSPARENT as i32);
@@ -301,7 +295,7 @@ unsafe fn paint(hwnd: HWND, page: &mut Page) {
 
 /// I campi esistono solo nella sezione Editor, al loro posto sopra i riquadri disegnati.
 unsafe fn place_edits(hwnd: HWND, page: &Page) {
-    let s = |value: i32| scaled(hwnd, value);
+    let s = |value: i32| crate::paint::scale(hwnd, value);
     let visible = page.section == Section::Editor;
     for (index, &edit) in page.edits.iter().enumerate() {
         let top = s(CONTENT_TOP) + index as i32 * s(ROW);
@@ -335,7 +329,7 @@ unsafe extern "system" fn page_proc(hwnd: HWND, message: u32, wparam: WPARAM, lp
                 GetClientRect(hwnd, &mut client);
                 let delta = ((wparam >> 16) & 0xFFFF) as i16 as i32;
                 let limit = (page.content - client.bottom).max(0);
-                page.scroll = (page.scroll - delta * scaled(hwnd, 60) / 120).clamp(0, limit);
+                page.scroll = (page.scroll - delta * crate::paint::scale(hwnd, 60) / 120).clamp(0, limit);
                 InvalidateRect(hwnd, std::ptr::null(), 0);
             }
             WM_LBUTTONDOWN => {
@@ -395,7 +389,7 @@ pub fn edit(owner: HWND, palette: &Palette, font: HFONT, current: &Settings, she
         let hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, class_name.as_ptr(), std::ptr::null(), WS_POPUP | WS_CLIPCHILDREN, origin.x, origin.y, client.right, client.bottom, owner, std::ptr::null_mut(), instance, std::ptr::null());
         crate::dialogs::remember_font(hwnd, font);
         let face = wide("Segoe UI");
-        let title_font = CreateFontW(-scaled(owner, 15), 0, 0, 0, 600, 0, 0, 0, DEFAULT_CHARSET as u32, 0, 0, CLEARTYPE_QUALITY as u32, 0, face.as_ptr());
+        let title_font = CreateFontW(-crate::paint::scale(owner, 15), 0, 0, 0, 600, 0, 0, 0, DEFAULT_CHARSET as u32, 0, 0, CLEARTYPE_QUALITY as u32, 0, face.as_ptr());
         let edit_class = wide("EDIT");
         let initial = values(&current.editor);
         let edits = [0, 1, 2, 3].map(|index| {

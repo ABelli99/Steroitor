@@ -66,9 +66,6 @@ const PROJECT_BAR: i32 = 36;
 const PROJECT_BUTTON: i32 = 28;
 /// Striscia delle modifiche accanto all'editor: un segno per ogni riga cambiata, in proporzione al file.
 const RULER: i32 = 10;
-const SCI_GETLINECOUNT: u32 = 2154;
-const SCI_LINESONSCREEN: u32 = 2370;
-const SCI_VISIBLEFROMDOCLINE: u32 = 2220;
 /// Il watcher (altro thread) avvisa la finestra con questo messaggio; le cartelle cambiate aspettano in `changes`.
 const WM_FILES_CHANGED: u32 = WM_APP + 1;
 /// Apre i file in `pending_open`, arrivati da un'altra istanza.
@@ -98,15 +95,6 @@ const EDIT_SELECT_ALL: usize = 5;
 const EDIT_BLAME: usize = 6;
 const EDIT_HISTORY: usize = 7;
 const EDIT_HISTORY_SELECTION: usize = 8;
-const SCI_POSITIONFROMPOINT: u32 = 2022;
-const SCI_CUT: u32 = 2177;
-const SCI_COPY: u32 = 2178;
-const SCI_PASTE: u32 = 2179;
-const SCI_SELECTALL: u32 = 2013;
-const SCI_USEPOPUP: u32 = 2371;
-const SCI_MARKERNEXT: u32 = 2047;
-const SCI_GOTOLINE: u32 = 2024;
-const SCN_MARGINRIGHTCLICK: u32 = 2031;
 const TREE_INDENT: i32 = 14;
 const HEADER_FONT_PX: i32 = 11;
 const MARKER_TIMER: usize = 1;
@@ -270,6 +258,8 @@ pub struct App {
     /// Contenuto in HEAD dei file aperti (None = non tracciato), per i marker nel gutter.
     heads: RefCell<HashMap<String, Option<String>>>,
     head_requests: RefCell<std::collections::HashSet<String>>,
+    /// Cresce a ogni spostamento di HEAD: le risposte con un numero vecchio si scartano.
+    head_generation: Cell<u64>,
     docs: RefCell<Vec<Doc>>,
     active: Cell<usize>,
     next_untitled: Cell<u32>,
@@ -529,6 +519,7 @@ impl App {
             colors: RefCell::new(FileColors::default()),
             heads: RefCell::new(HashMap::new()),
             head_requests: RefCell::default(),
+            head_generation: Cell::new(0),
             docs: RefCell::new(Vec::new()),
             active: Cell::new(0),
             next_untitled: Cell::new(1),
@@ -612,7 +603,7 @@ impl App {
     }
 
     fn scale(&self, value: i32) -> i32 {
-        value * self.dpi() / 96
+        crate::paint::scale(self.hwnd, value)
     }
 
     fn update_font(&self) {
@@ -2300,7 +2291,7 @@ impl App {
         let head = self.heads.borrow().get(&key).cloned();
         let Some(head) = head else {
             if self.head_requests.borrow_mut().insert(key) {
-                self.worker.head(&root, &path);
+                self.worker.head(&root, &path, self.head_generation.get());
             }
             return;
         };
@@ -2343,6 +2334,8 @@ impl App {
                     if head_moved {
                         // Commit, checkout, reset: il contenuto in HEAD dei file di questo repository va riletto.
                         self.heads.borrow_mut().retain(|key, _| !crate::git::is_within(Path::new(key), &root));
+                        // Le letture di HEAD ancora in corso riporterebbero il contenuto di prima.
+                        self.head_generation.set(self.head_generation.get() + 1);
                         self.update_markers();
                     }
                     // SAFETY: controllo valido; ridisegno per i nuovi colori.
@@ -2405,10 +2398,12 @@ impl App {
                 }
                 Event::CommitFiles(root, hash, Ok(files)) => self.panel.set_commit_files(&root, &hash, files),
                 Event::CommitFiles(_, _, Err(_)) => {}
-                Event::Head(file, content) => {
+                Event::Head(file, content, generation) => {
                     let key = crate::git::key(&file);
                     self.head_requests.borrow_mut().remove(&key);
-                    self.heads.borrow_mut().insert(key, content);
+                    if generation == self.head_generation.get() {
+                        self.heads.borrow_mut().insert(key, content);
+                    }
                     if self.active_path().as_deref() == Some(file.as_path()) {
                         self.update_markers();
                     }

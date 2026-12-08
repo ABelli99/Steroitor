@@ -8,9 +8,6 @@ use crate::lang::{self, Language};
 use crate::sci::*;
 use crate::theme::Palette;
 
-const SCI_SETREADONLY: u32 = 2171;
-const SCI_GETXOFFSET: u32 = 2398;
-const SCI_SETXOFFSET: u32 = 2397;
 const SC_MARGIN_RTEXT: isize = 5;
 const SC_MARK_BACKGROUND: isize = 22;
 /// Marker di sfondo: un numero per tipo di riga (Same non ha marker).
@@ -84,8 +81,6 @@ pub fn show(panes: [&Sci; 2], left: &str, right: &str, path: &Path, palette: &Pa
     (aligned.changes, kinds)
 }
 
-const SCI_HIDELINES: u32 = 2227;
-const SCI_SHOWLINES: u32 = 2226;
 /// Righe uguali tenute attorno a ogni modifica con "Solo le zone cambiate".
 const CONTEXT: usize = 3;
 

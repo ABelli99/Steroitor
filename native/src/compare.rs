@@ -10,7 +10,6 @@ use windows_sys::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPA
 use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE};
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::UI::Controls::{SetWindowTheme, NMHDR};
-use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, SetFocus, VK_ESCAPE, VK_F7, VK_SHIFT};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
@@ -34,9 +33,6 @@ const INSET: i32 = 24;
 /// Il dialogo chiede alla finestra principale di aprire un file (wParam: 0), letto da `take_open_request`.
 pub const WM_COMPARE_OPEN: u32 = WM_APP + 41;
 const ROW_HEIGHT: i32 = 24;
-const SCI_SETREADONLY: u32 = 2171;
-const SCI_GETMODIFY: u32 = 2159;
-const SCI_GOTOLINE: u32 = 2024;
 
 /// Risultati dei caricamenti in background, che tornano dal worker come `Event::Compare`.
 pub enum Loaded {
@@ -202,8 +198,7 @@ impl Compare {
     }
 
     fn scale(&self, value: i32) -> i32 {
-        // SAFETY: finestra valida.
-        value * unsafe { GetDpiForWindow(self.hwnd) } as i32 / 96
+        crate::paint::scale(self.hwnd, value)
     }
 
     fn open(&self, mode: Mode, root: &Path, title: String, labels: [&str; 3], font: HFONT) {

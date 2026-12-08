@@ -6,6 +6,7 @@ pub mod ops;
 pub mod parse;
 pub mod partial;
 pub mod reword;
+pub mod stash;
 pub mod runner;
 pub mod setup;
 #[cfg(test)]

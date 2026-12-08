@@ -6,7 +6,6 @@ use std::cell::RefCell;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetKeyState, SetFocus, VK_CONTROL, VK_ESCAPE, VK_RETURN};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
@@ -46,7 +45,7 @@ unsafe extern "system" fn prompt_proc(hwnd: HWND, message: u32, wparam: WPARAM, 
                 let dc = BeginPaint(hwnd, &mut paint);
                 let mut client = RECT { left: 0, top: 0, right: 0, bottom: 0 };
                 GetClientRect(hwnd, &mut client);
-                let s = |value: i32| value * GetDpiForWindow(hwnd) as i32 / 96;
+                let s = |value: i32| crate::paint::scale(hwnd, value);
                 let palette = &state.palette;
                 fill(dc, &client, palette.panel);
                 frame(dc, &client, palette.border);
@@ -113,7 +112,7 @@ fn ask(owner: HWND, palette: &Palette, font: HFONT, title: &str, label: &str, in
         let instance = GetModuleHandleW(std::ptr::null());
         let class = WNDCLASSEXW { cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32, lpfnWndProc: Some(prompt_proc), hInstance: instance, hCursor: LoadCursorW(std::ptr::null_mut(), IDC_ARROW), lpszClassName: class_name.as_ptr(), ..std::mem::zeroed() };
         RegisterClassExW(&class);
-        let s = |value: i32| value * GetDpiForWindow(owner) as i32 / 96;
+        let s = |value: i32| crate::paint::scale(owner, value);
         let mut client = RECT { left: 0, top: 0, right: 0, bottom: 0 };
         GetClientRect(owner, &mut client);
         let mut origin = POINT { x: 0, y: 0 };

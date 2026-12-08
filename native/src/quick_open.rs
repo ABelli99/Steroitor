@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, SetFocus, VK_DOWN, VK_ESCAPE, VK_NEXT, VK_PRIOR, VK_RETURN, VK_UP};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
@@ -101,7 +100,7 @@ unsafe fn paint_row(row: &RowPaint) {
         SelectObject(dc, state.font);
         SetBkMode(dc, TRANSPARENT as i32);
         fill(dc, &row.rect, if row.selected { palette.selection } else { palette.panel });
-        let s = |value: i32| value * GetDpiForWindow(row.list) as i32 / 96;
+        let s = |value: i32| crate::paint::scale(row.list, value);
         let name = Path::new(path).file_name().map_or_else(|| path.clone(), |name| name.to_string_lossy().into_owned());
         let dir = Path::new(path).parent().map(|dir| dir.display().to_string()).unwrap_or_default();
         let left = row.rect.left + s(12);
@@ -140,7 +139,7 @@ unsafe extern "system" fn quick_open_proc(hwnd: HWND, message: u32, wparam: WPAR
                 let dc = BeginPaint(hwnd, &mut paint);
                 let mut client = RECT { left: 0, top: 0, right: 0, bottom: 0 };
                 GetClientRect(hwnd, &mut client);
-                let s = |value: i32| value * GetDpiForWindow(hwnd) as i32 / 96;
+                let s = |value: i32| crate::paint::scale(hwnd, value);
                 let palette = &state.palette;
                 fill(dc, &client, palette.panel);
                 let input = RECT { bottom: s(INPUT), ..client };
@@ -189,7 +188,7 @@ fn refill(ui: &Ui, query: &str) {
     });
     // SAFETY: finestre valide del riquadro.
     unsafe {
-        let s = |value: i32| value * GetDpiForWindow(ui.hwnd) as i32 / 96;
+        let s = |value: i32| crate::paint::scale(ui.hwnd, value);
         let rows = count.clamp(1, max_rows) as i32;
         let height = s(INPUT) + rows * s(ROW) + s(6);
         SetWindowPos(ui.hwnd, std::ptr::null_mut(), 0, 0, width, height, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
@@ -231,7 +230,7 @@ pub fn pick(owner: HWND, palette: &Palette, font: HFONT, root: &Path, files: Vec
     let ui = create_ui(owner, palette);
     // SAFETY: riquadro modale mostrato e nascosto qui; il proprietario è disabilitato per tutta la durata.
     unsafe {
-        let s = |value: i32| value * GetDpiForWindow(owner) as i32 / 96;
+        let s = |value: i32| crate::paint::scale(owner, value);
         let mut client = RECT { left: 0, top: 0, right: 0, bottom: 0 };
         GetClientRect(owner, &mut client);
         let mut origin = POINT { x: 0, y: 0 };

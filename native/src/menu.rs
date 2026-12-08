@@ -8,13 +8,12 @@ use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM}
 use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{SetFocus, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_RETURN, VK_RIGHT, VK_SPACE, VK_UP};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 use crate::dialogs::wide;
 use crate::modal::{self, Flow};
-use crate::paint::{fill, frame, round_rect, text, text_width};
+use crate::paint::{fill, frame, round_rect, scale, text, text_width};
 use crate::theme::Palette;
 
 /// Bit da unire all'id di una voce di `explorer::popup_menu` per mostrarla in rosso; l'id restituito non lo contiene.
@@ -114,11 +113,6 @@ thread_local! {
 /// Colori e font dei menu; l'app li imposta all'avvio e a ogni cambio di DPI.
 pub fn set_style(palette: &Palette, font: HFONT) {
     STYLE.with(|style| style.set(Some((*palette, font))));
-}
-
-fn scale(hwnd: HWND, value: i32) -> i32 {
-    // SAFETY: finestra valida o nulla (DPI di sistema).
-    value * unsafe { GetDpiForWindow(hwnd) }.max(96) as i32 / 96
 }
 
 fn shown(state: &State) -> Vec<Entry> {

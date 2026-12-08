@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetFocus, SetFocus, VK_ESCAPE, VK_RETURN, VK_TAB};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
@@ -88,7 +87,7 @@ unsafe extern "system" fn clone_proc(hwnd: HWND, message: u32, wparam: WPARAM, l
                 let dc = BeginPaint(hwnd, &mut paint);
                 let mut client = RECT { left: 0, top: 0, right: 0, bottom: 0 };
                 GetClientRect(hwnd, &mut client);
-                let s = |value: i32| value * GetDpiForWindow(hwnd) as i32 / 96;
+                let s = |value: i32| crate::paint::scale(hwnd, value);
                 let palette = &state.palette;
                 fill(dc, &client, palette.panel);
                 frame(dc, &client, palette.border);
@@ -213,7 +212,7 @@ pub fn ask(owner: HWND, palette: &Palette, font: HFONT, parent: PathBuf) -> Opti
         let instance = GetModuleHandleW(std::ptr::null());
         let class = WNDCLASSEXW { cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32, lpfnWndProc: Some(clone_proc), hInstance: instance, hCursor: LoadCursorW(std::ptr::null_mut(), IDC_ARROW), lpszClassName: class_name.as_ptr(), ..std::mem::zeroed() };
         RegisterClassExW(&class);
-        let s = |value: i32| value * GetDpiForWindow(owner) as i32 / 96;
+        let s = |value: i32| crate::paint::scale(owner, value);
         let mut client = RECT { left: 0, top: 0, right: 0, bottom: 0 };
         GetClientRect(owner, &mut client);
         let mut origin = POINT { x: 0, y: 0 };

@@ -47,3 +47,10 @@ pub unsafe fn round_rect(dc: HDC, rect: &RECT, background: Option<u32>, border: 
         DeleteObject(pen);
     }
 }
+
+/// `value` pixel a 96 DPI portati ai DPI della finestra; una finestra non valida (DPI 0) vale 96.
+pub fn scale(hwnd: windows_sys::Win32::Foundation::HWND, value: i32) -> i32 {
+    // SAFETY: GetDpiForWindow accetta qualsiasi handle e restituisce 0 se non è valido.
+    let dpi = unsafe { windows_sys::Win32::UI::HiDpi::GetDpiForWindow(hwnd) } as i32;
+    value * if dpi == 0 { 96 } else { dpi } / 96
+}
