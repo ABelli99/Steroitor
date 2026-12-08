@@ -9,6 +9,7 @@ use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 
 pub const WM_PLUGIN_EVENT: u32 = WM_APP + 30;
+const STDERR_TAIL: usize = 4096;
 
 pub enum Incoming {
     Message(u32, serde_json::Value),
@@ -44,11 +45,7 @@ impl Process {
                 }
             }
         });
-        let errors = std::thread::spawn(move || {
-            let mut text = String::new();
-            let _ = BufReader::new(stderr).read_to_string(&mut text);
-            text
-        });
+        let errors = std::thread::spawn(move || stderr_tail(stderr));
         let target = hwnd as usize;
         std::thread::spawn(move || {
             let post = |incoming: Incoming| {
@@ -64,9 +61,7 @@ impl Process {
                     post(Incoming::Message(id, value));
                 }
             }
-            let error = errors.join().unwrap_or_default();
-            let tail = error.chars().skip(error.chars().count().saturating_sub(2000)).collect();
-            post(Incoming::Exited(id, tail));
+            post(Incoming::Exited(id, errors.join().unwrap_or_default()));
         });
         Ok(Process { child, input })
     }
@@ -78,6 +73,25 @@ impl Process {
     pub fn kill(&mut self) {
         let _ = self.child.kill();
     }
+
+    pub fn exited(&mut self) -> bool {
+        !matches!(self.child.try_wait(), Ok(None))
+    }
+}
+
+/// La coda dello stderr letto per tutta la vita del server, come testo anche se non è UTF-8 (Java su Windows
+/// scrive nella codepage del sistema).
+fn stderr_tail(mut stderr: impl Read) -> String {
+    let mut kept = Vec::new();
+    let mut chunk = [0u8; 4096];
+    while let Ok(read) = stderr.read(&mut chunk) {
+        if read == 0 {
+            break;
+        }
+        kept.extend_from_slice(&chunk[..read]);
+        kept.drain(..kept.len().saturating_sub(STDERR_TAIL));
+    }
+    String::from_utf8_lossy(&kept).into_owned()
 }
 
 /// Legge un messaggio `Content-Length: n\r\n\r\n<n byte>`; None a fine stream.
@@ -115,5 +129,16 @@ mod tests {
         assert_eq!(read_message(&mut input).as_deref(), Some("{}"));
         assert_eq!(read_message(&mut input).as_deref(), Some("null\n"));
         assert_eq!(read_message(&mut input), None);
+    }
+
+    #[test]
+    fn keeps_the_end_of_stderr_even_when_it_is_not_utf8() {
+        let mut bytes = b"Errore: \xe8 andato storto\n".to_vec();
+        bytes.extend(std::iter::repeat_n(b'x', 10_000));
+        bytes.extend(b"\nfine");
+        let tail = stderr_tail(Cursor::new(bytes));
+        assert!(tail.ends_with("xx\nfine"), "{tail}");
+        assert!(tail.len() <= STDERR_TAIL);
+        assert!(stderr_tail(Cursor::new(b"\xe8 non valido".to_vec())).ends_with(" non valido"));
     }
 }

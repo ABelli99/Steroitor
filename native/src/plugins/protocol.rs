@@ -46,6 +46,7 @@ enum Purpose {
     Completion(u64),
     Doc(u64),
     Definition(u64),
+    Shutdown,
 }
 
 /// Dove era stato chiesto il completamento: tsserver lo vuole anche per i dettagli della voce.
@@ -65,9 +66,12 @@ pub struct Server {
     ready: bool,
     backlog: Vec<Vec<u8>>,
     language_id: &'static str,
+    /// Completamento chiesto mentre un altro è in corso: parte alla sua risposta, così le richieste non si accumulano.
+    queued: Option<(u64, Origin, Option<char>)>,
 }
 
-fn hash(text: &str) -> u64 {
+/// Impronta FNV-1a.
+pub fn hash(text: &str) -> u64 {
     text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3))
 }
 
@@ -77,6 +81,12 @@ fn language_of<'a>(language_id: &'a str, path: &Path) -> &'a str {
     if language_id == "cpp" && c { "c" } else { language_id }
 }
 
+/// Un messaggio LSP con l'intestazione `Content-Length`.
+fn frame(body: &str) -> Vec<u8> {
+    format!("Content-Length: {}\r\n\r\n{body}", body.len()).into_bytes()
+}
+
+/// I percorsi UNC (`\\server\share`) hanno il server come authority: `file://server/share`.
 pub fn file_uri(path: &Path) -> String {
     let text = path.to_string_lossy().replace('\\', "/");
     let encoded: Vec<String> = text
@@ -88,11 +98,21 @@ pub fn file_uri(path: &Path) -> String {
             segment.bytes().map(|byte| if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) { (byte as char).to_string() } else { format!("%{byte:02X}") }).collect()
         })
         .collect();
-    format!("file:///{}", encoded.join("/"))
+    let encoded = encoded.join("/");
+    match encoded.strip_prefix("//") {
+        Some(unc) => format!("file://{unc}"),
+        None => format!("file:///{encoded}"),
+    }
 }
 
+/// `file:///C:/x` è un percorso locale; `file://server/share` e `file:////server/share` sono UNC.
 pub fn uri_path(uri: &str) -> Option<PathBuf> {
-    let rest = uri.strip_prefix("file:///")?;
+    let after_scheme = uri.strip_prefix("file://")?;
+    let rest = match after_scheme.strip_prefix('/') {
+        Some(path) if !path.starts_with('/') => path.to_string(),
+        Some(_) => after_scheme.to_string(),
+        None => format!("//{after_scheme}"),
+    };
     let bytes = rest.as_bytes();
     let mut decoded = Vec::with_capacity(bytes.len());
     let mut index = 0;
@@ -127,7 +147,7 @@ fn join_doc(signature: String, documentation: String) -> Option<String> {
 
 impl Server {
     pub fn new(protocol: Protocol, process: Process, root: &Path, language_id: &'static str) -> Server {
-        let mut server = Server { protocol, process, next: 1, pending: HashMap::new(), documents: HashMap::new(), ready: protocol == Protocol::TsServer, backlog: Vec::new(), language_id };
+        let mut server = Server { protocol, process, next: 1, pending: HashMap::new(), documents: HashMap::new(), ready: protocol == Protocol::TsServer, backlog: Vec::new(), language_id, queued: None };
         if protocol == Protocol::Lsp {
             let uri = file_uri(root);
             let name = root.file_name().map_or_else(String::new, |name| name.to_string_lossy().into_owned());
@@ -155,15 +175,36 @@ impl Server {
         self.process.kill();
     }
 
+    /// Chiede al server di chiudersi salvando il suo stato (jdtls il workspace): `shutdown` e, alla risposta, `exit`.
+    /// Un server LSP che non ha ancora risposto a `initialize` non ha stato da salvare e si chiude subito.
+    pub fn stop(&mut self) {
+        match self.protocol {
+            Protocol::Lsp if !self.ready => self.kill(),
+            Protocol::Lsp => self.send(Some(Purpose::Shutdown), "shutdown", Value::Null, true),
+            Protocol::TsServer => self.send(None, "exit", json!({}), true),
+        }
+    }
+
+    pub fn exited(&mut self) -> bool {
+        self.process.exited()
+    }
+
+    /// Nessun file aperto nel server.
+    pub fn idle(&self) -> bool {
+        self.documents.is_empty()
+    }
+
     fn encode(&self, id: Option<u64>, method: &str, params: Value) -> Vec<u8> {
         match self.protocol {
             Protocol::Lsp => {
-                let mut message = json!({ "jsonrpc": "2.0", "method": method, "params": params });
+                let mut message = json!({ "jsonrpc": "2.0", "method": method });
+                if !params.is_null() {
+                    message["params"] = params;
+                }
                 if let Some(id) = id {
                     message["id"] = id.into();
                 }
-                let body = message.to_string();
-                format!("Content-Length: {}\r\n\r\n{body}", body.len()).into_bytes()
+                frame(&message.to_string())
             }
             Protocol::TsServer => format!("{}\r\n", json!({ "seq": id.unwrap_or(0), "type": "request", "command": method, "arguments": params })).into_bytes(),
         }
@@ -230,6 +271,10 @@ impl Server {
     }
 
     pub fn completion(&mut self, ticket: u64, origin: &Origin, trigger: Option<char>) {
+        if self.pending.values().any(|purpose| matches!(purpose, Purpose::Completion(_))) {
+            self.queued = Some((ticket, origin.clone(), trigger));
+            return;
+        }
         let mut params = self.location(origin);
         match self.protocol {
             Protocol::Lsp => self.send(Some(Purpose::Completion(ticket)), "textDocument/completion", params, false),
@@ -280,10 +325,23 @@ impl Server {
     }
 
     pub fn receive(&mut self, message: &Value) -> Option<Reply> {
-        match self.protocol {
+        let reply = match self.protocol {
             Protocol::Lsp => self.receive_lsp(message),
             Protocol::TsServer => self.receive_ts(message),
+        };
+        if matches!(reply, Some(Reply::Completions { .. })) {
+            if let Some((ticket, origin, trigger)) = self.queued.take() {
+                self.completion(ticket, &origin, trigger);
+            }
         }
+        reply
+    }
+
+    /// Diagnostica di una versione del file che non è più quella inviata: sottolineerebbe le righe sbagliate.
+    fn outdated(&self, path: &Path, version: Option<i64>) -> bool {
+        let Some(version) = version else { return false };
+        let file = super::key(path);
+        self.documents.iter().any(|(open, (current, _, _))| super::key(open) == file && *current != version)
     }
 
     fn receive_lsp(&mut self, message: &Value) -> Option<Reply> {
@@ -291,8 +349,7 @@ impl Server {
         if let Some(method) = message.get("method").and_then(Value::as_str) {
             // Richieste del server (configurazione, registrazioni, progressi): basta una risposta vuota.
             if let Some(id) = message.get("id") {
-                let body = json!({ "jsonrpc": "2.0", "id": id, "result": Value::Null }).to_string();
-                self.process.write(format!("Content-Length: {}\r\n\r\n{body}", body.len()).into_bytes());
+                self.process.write(frame(&json!({ "jsonrpc": "2.0", "id": id, "result": Value::Null }).to_string()));
                 return None;
             }
             if method != "textDocument/publishDiagnostics" {
@@ -300,6 +357,9 @@ impl Server {
             }
             let params = &message["params"];
             let path = uri_path(params["uri"].as_str()?)?;
+            if self.outdated(&path, params["version"].as_i64()) {
+                return None;
+            }
             let list = params["diagnostics"].as_array()?.iter().filter_map(lsp_diagnostic).collect();
             return Some(Reply::Diagnostics { path, slot: 0, list });
         }
@@ -312,6 +372,10 @@ impl Server {
                 for bytes in std::mem::take(&mut self.backlog) {
                     self.process.write(bytes);
                 }
+                None
+            }
+            Purpose::Shutdown => {
+                self.process.write(self.encode(None, "exit", Value::Null));
                 None
             }
             Purpose::Completion(ticket) => {
@@ -351,7 +415,7 @@ impl Server {
         let purpose = self.pending.remove(&message.get("request_seq").and_then(Value::as_u64)?)?;
         let body = &message["body"];
         match purpose {
-            Purpose::Initialize => None,
+            Purpose::Initialize | Purpose::Shutdown => None,
             Purpose::Completion(ticket) => {
                 let items = body["entries"].as_array().map(|entries| entries.iter().filter_map(ts_item).collect()).unwrap_or_default();
                 Some(Reply::Completions { ticket, items, incomplete: body["isIncomplete"] == true })
@@ -442,6 +506,59 @@ mod tests {
         assert_eq!(uri, "file:///D:/progetti/con%20spazio/Main.java");
         assert_eq!(uri_path(&uri).unwrap(), path);
         assert_eq!(uri_path("file:///d%3A/x/A.java").unwrap(), PathBuf::from(r"d:\x\A.java"));
+    }
+
+    #[test]
+    fn converts_unc_paths_with_the_server_as_authority() {
+        let path = Path::new(r"\\server\share\A.java");
+        assert_eq!(file_uri(path), "file://server/share/A.java");
+        assert_eq!(uri_path("file://server/share/A.java").unwrap(), path);
+        assert_eq!(uri_path("file:////server/share/A.java").unwrap(), path);
+    }
+
+    /// Server senza processo vero: le richieste vanno a un processo che si chiude subito.
+    fn idle_server(protocol: Protocol) -> Server {
+        let mut command = std::process::Command::new("cmd");
+        command.args(["/c", "exit"]);
+        let process = Process::spawn(command, 1, Default::default(), std::ptr::null_mut()).unwrap();
+        Server::new(protocol, process, Path::new(r"C:\p"), "java")
+    }
+
+    fn diagnostics(version: Option<i64>) -> Value {
+        let mut params = json!({ "uri": "file:///C:/p/A.java", "diagnostics": [] });
+        if let Some(version) = version {
+            params["version"] = version.into();
+        }
+        json!({ "jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": params })
+    }
+
+    #[test]
+    fn drops_diagnostics_of_an_older_version() {
+        let mut server = idle_server(Protocol::Lsp);
+        let path = Path::new(r"C:\p\A.java");
+        server.sync(path, "class A {}");
+        server.sync(path, "class A { }");
+        assert!(server.receive(&diagnostics(Some(1))).is_none());
+        assert!(server.receive(&diagnostics(Some(2))).is_some());
+        assert!(server.receive(&diagnostics(None)).is_some());
+        server.kill();
+    }
+
+    #[test]
+    fn sends_one_completion_at_a_time_and_then_the_latest() {
+        let mut server = idle_server(Protocol::TsServer);
+        let origin = Origin { path: PathBuf::from(r"C:\p\a.ts"), position: (0, 1) };
+        server.completion(1, &origin, None);
+        server.completion(2, &origin, None);
+        server.completion(3, &origin, None);
+        let sent = |server: &Server| server.pending.values().filter(|purpose| matches!(purpose, Purpose::Completion(_))).count();
+        assert_eq!(sent(&server), 1);
+        let first = *server.pending.keys().next().unwrap();
+        let reply = server.receive(&json!({ "type": "response", "request_seq": first, "body": { "entries": [] } }));
+        assert!(matches!(reply, Some(Reply::Completions { ticket: 1, .. })));
+        assert!(server.pending.values().any(|purpose| matches!(purpose, Purpose::Completion(3))));
+        assert_eq!(sent(&server), 1);
+        server.kill();
     }
 
     #[test]

@@ -46,6 +46,7 @@ const WARNING_INDICATOR: usize = 10;
 const MAX_ITEMS: usize = 300;
 const MAX_TIP_LINES: usize = 25;
 const MAX_TIP_CHARS: usize = 1500;
+const SHUTDOWN_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
 pub struct Plugin {
     pub id: &'static str,
@@ -500,6 +501,15 @@ struct Running {
     key: String,
     plugin: usize,
     server: Server,
+    /// Gli è stato chiesto di chiudersi: non riceve altri file e la sua uscita non è un problema.
+    stopping: bool,
+}
+
+impl Running {
+    fn stop(&mut self) {
+        self.server.stop();
+        self.stopping = true;
+    }
 }
 
 struct Pending {
@@ -621,7 +631,7 @@ impl Host {
         let protocol = definition.protocol?;
         let root = server_root(definition.id, path);
         let server_key = format!("{}:{}", definition.id, key(&root));
-        if let Some((id, _)) = self.servers.borrow().iter().find(|(_, running)| running.key == server_key) {
+        if let Some((id, _)) = self.servers.borrow().iter().find(|(_, running)| running.key == server_key && !running.stopping) {
             return Some(*id);
         }
         if self.failed.borrow().contains(&server_key) {
@@ -634,7 +644,7 @@ impl Host {
             Ok(process) => {
                 self.next_server.set(id + 1);
                 let server = Server::new(protocol, process, &root, definition.language_id);
-                self.servers.borrow_mut().insert(id, Running { key: server_key, plugin, server });
+                self.servers.borrow_mut().insert(id, Running { key: server_key, plugin, server, stopping: false });
                 Some(id)
             }
             Err(error) => {
@@ -878,10 +888,14 @@ impl Host {
         self.check(sci, settings, path);
     }
 
+    /// Tab chiusa: il server che resta senza file aperti si chiude.
     pub fn close(&self, path: &Path) {
         self.diagnostics.borrow_mut().remove(&key(path));
-        for running in self.servers.borrow_mut().values_mut() {
+        for running in self.servers.borrow_mut().values_mut().filter(|running| !running.stopping) {
             running.server.close(path);
+            if running.server.idle() {
+                running.stop();
+            }
         }
     }
 
@@ -889,17 +903,29 @@ impl Host {
     /// Sottolineature e controllo si aggiornano con la riattivazione della tab.
     pub fn apply_settings(&self, settings: &Settings) {
         self.failed.borrow_mut().clear();
-        self.servers.borrow_mut().retain(|_, running| {
-            let keep = wants_server(settings, running.plugin);
-            if !keep {
-                running.server.kill();
-            }
-            keep
-        });
+        for running in self.servers.borrow_mut().values_mut().filter(|running| !running.stopping && !wants_server(settings, running.plugin)) {
+            running.stop();
+        }
     }
 
+    /// Uscita dall'app: i server si chiudono da soli, tutti insieme, per al più SHUTDOWN_WAIT; poi si terminano.
     pub fn shutdown(&self) {
-        for running in self.servers.borrow_mut().values_mut() {
+        let mut servers = self.servers.borrow_mut();
+        for running in servers.values_mut().filter(|running| !running.stopping) {
+            running.stop();
+        }
+        let deadline = std::time::Instant::now() + SHUTDOWN_WAIT;
+        while std::time::Instant::now() < deadline && servers.values_mut().any(|running| !running.server.exited()) {
+            let incoming = self.queue.lock().map(|mut queue| std::mem::take(&mut *queue)).unwrap_or_default();
+            for message in incoming {
+                let Incoming::Message(id, value) = message else { continue };
+                if let Some(running) = servers.get_mut(&id) {
+                    running.server.receive(&value);
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        for running in servers.values_mut() {
             running.server.kill();
         }
     }
@@ -915,6 +941,9 @@ impl Host {
                 }
                 Incoming::Exited(id, error) => {
                     let Some(running) = self.servers.borrow_mut().remove(&id) else { continue };
+                    if running.stopping {
+                        continue;
+                    }
                     let definition = &PLUGINS[running.plugin];
                     self.failed.borrow_mut().insert(running.key);
                     let detail = if error.trim().is_empty() { "nessun messaggio di errore".into() } else { error };
