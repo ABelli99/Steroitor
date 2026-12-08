@@ -21,7 +21,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use steroitor_core::git::history::ResetMode;
 use steroitor_core::git::history::LogFilter;
 use steroitor_core::git::parse::{BlameLine, FileStatus, Operation};
-use steroitor_core::text::{decode, encode};
+use steroitor_core::text::{decode, encode, TextFile};
 
 use crate::clone_dialog;
 use crate::compare::Compare;
@@ -2584,7 +2584,7 @@ impl App {
             }
             VCS_NEW_BRANCH => {
                 if let Some(name) = prompt(self.hwnd, &self.palette, self.font.get(), "Nuovo branch", "Nome del nuovo branch (parte da HEAD e diventa quello corrente):", "") {
-                    self.worker.run(&root, move |git, root| git.create_branch(root, &name, true, None));
+                    self.worker.run(&root, move |git, root| git.create_branch(root, &name, None));
                 }
             }
             VCS_METHOD_MERGE | VCS_METHOD_REBASE => {
@@ -2623,7 +2623,7 @@ impl App {
             id if id >= VCS_BRANCH_FROM => {
                 if let Some((name, _)) = branch(VCS_BRANCH_FROM) {
                     if let Some(new) = prompt(self.hwnd, &self.palette, self.font.get(), "Nuovo branch", &format!("Nome del branch che parte da {name}:"), "") {
-                        self.worker.run(&root, move |git, root| git.create_branch(root, &new, true, Some(&name)));
+                        self.worker.run(&root, move |git, root| git.create_branch(root, &new, Some(&name)));
                     }
                 }
             }
@@ -3020,7 +3020,7 @@ impl App {
             LOG_CHECKOUT => self.worker.run(&root, move |git, root| git.checkout_commit(root, &hash)),
             LOG_BRANCH => {
                 if let Some(name) = prompt(self.hwnd, &self.palette, self.font.get(), "Nuovo branch", &format!("Nome del branch che parte da {short}:"), "") {
-                    self.worker.run(&root, move |git, root| git.create_branch(root, &name, true, Some(&hash)));
+                    self.worker.run(&root, move |git, root| git.create_branch(root, &name, Some(&hash)));
                 }
             }
             LOG_TAG => {
@@ -3150,7 +3150,7 @@ impl App {
             BRANCH_REBASE => self.worker.run(root, move |git, root| git.rebase(root, &name)),
             BRANCH_NEW => {
                 if let Some(branch) = prompt(self.hwnd, &self.palette, self.font.get(), "Nuovo branch", &format!("Nome del branch che parte da {name}:"), "") {
-                    self.worker.run(root, move |git, root| git.create_branch(root, &branch, true, Some(&name)));
+                    self.worker.run(root, move |git, root| git.create_branch(root, &branch, Some(&name)));
                 }
             }
             _ => {}
@@ -3176,11 +3176,11 @@ impl App {
     /// Casella di un file: lo mette in stage, o lo toglie se è tutto in stage.
     fn toggle_stage(&self, index: usize) {
         let Some(root) = self.panel.root.borrow().clone() else { return };
-        let Some((path, unstage)) = self.panel.changes.borrow().get(index).map(|file| (file.path.clone(), file.staged && !file.unstaged)) else { return };
+        let Some((paths, unstage)) = self.panel.changes.borrow().get(index).map(|file| (file.paths.clone(), file.staged && !file.unstaged)) else { return };
         if unstage {
-            self.worker.run(&root, move |git, root| git.unstage(root, &[path]));
+            self.worker.run(&root, move |git, root| git.unstage(root, &paths));
         } else {
-            self.worker.run(&root, move |git, root| git.stage(root, &[path]));
+            self.worker.run(&root, move |git, root| git.stage(root, &paths));
         }
     }
 
@@ -3189,7 +3189,7 @@ impl App {
         let Some(root) = self.panel.root.borrow().clone() else { return };
         let (paths, unstage): (Vec<String>, bool) = {
             let changes = self.panel.changes.borrow();
-            (changes.iter().map(|file| file.path.clone()).collect(), !changes.is_empty() && changes.iter().all(|file| file.staged && !file.unstaged))
+            (changes.iter().flat_map(|file| file.paths.iter().cloned()).collect(), !changes.is_empty() && changes.iter().all(|file| file.staged && !file.unstaged))
         };
         if paths.is_empty() {
             return;
@@ -3254,17 +3254,22 @@ impl App {
     fn stage_hunk(&self, root: &Path, path: &Path, text: &str, line: usize) {
         let (root_text, path_text) = (root.to_string_lossy().into_owned(), path.to_string_lossy().into_owned());
         let index = match self.worker.now(|git| git.index_content(&root_text, &path_text)) {
-            Ok(index) => index.unwrap_or_default(),
+            Ok(Some(index)) => index,
+            Ok(None) => {
+                let docs = self.docs.borrow();
+                let doc = &docs[self.active.get()];
+                TextFile { content: String::new(), encoding: doc.encoding.clone(), bom: doc.bom }
+            }
             Err(error) => {
                 message_box(self.hwnd, &error, MB_ICONERROR);
                 return;
             }
         };
-        let Some(hunk) = hunks::hunk_at(&index, text, line) else {
+        let Some(hunk) = hunks::hunk_at(&index.content, text, line) else {
             message_box(self.hwnd, "Il blocco è già in stage.", MB_ICONINFORMATION);
             return;
         };
-        let staged = hunks::apply(&index, text, &hunk);
+        let staged = TextFile { content: hunks::apply(&index.content, text, &hunk), ..index };
         self.worker.run(root, move |git, root| git.stage_content(root, &path_text, &staged));
     }
 
@@ -3371,12 +3376,12 @@ impl App {
             return;
         }
         let Some(root) = self.panel.root.borrow().clone() else { return };
-        let Some((path, relative, added)) = self.panel.changes.borrow().get(index).map(|file| (file.path.clone(), file.relative.clone(), file.status == FileStatus::Added)) else { return };
+        let Some((paths, relative, added)) = self.panel.changes.borrow().get(index).map(|file| (file.paths.clone(), file.relative.clone(), file.status == FileStatus::Added)) else { return };
         let question = if added { format!("Togliere \"{relative}\" da Git? Il file resta su disco, non tracciato.") } else { format!("Annullare tutte le modifiche a \"{relative}\", anche quelle in stage? Non si possono recuperare.") };
         if message_box(self.hwnd, &question, MB_YESNO | MB_ICONWARNING) != IDYES {
             return;
         }
-        self.worker.run(&root, move |git, root| git.rollback(root, &[path]));
+        self.worker.run(&root, move |git, root| git.rollback(root, &paths));
     }
 
     fn panel_height(&self) -> i32 {

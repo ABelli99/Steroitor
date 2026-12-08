@@ -101,7 +101,7 @@ impl Worker {
 
     pub fn log(&self, root: &Path, filter: LogFilter) {
         let root = root.to_path_buf();
-        self.spawn(move |git| Event::Log(root.clone(), git.log_filtered(&root.to_string_lossy(), &filter, 0, LOG_COMMITS)));
+        self.spawn(move |git| Event::Log(root.clone(), git.log_filtered(&root.to_string_lossy(), &filter, LOG_COMMITS)));
     }
 
     pub fn commit_files(&self, root: &Path, hash: String) {

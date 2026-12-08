@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 
+use super::ops::require_message;
 use super::runner::Git;
 
 struct RawCommit {
@@ -20,6 +21,8 @@ fn parse_raw_commit(raw: &str) -> Option<RawCommit> {
     for line in headers.lines() {
         match line.split_once(' ') {
             Some(("parent", hash)) => parents.push(hash.to_owned()),
+            // Un messaggio non UTF-8 riscritto come testo perderebbe caratteri: meglio rifiutare.
+            Some(("encoding", _)) => return None,
             Some(("author", value)) => {
                 let (name, rest) = value.split_once(" <")?;
                 let (email, date) = rest.split_once("> ")?;
@@ -34,9 +37,7 @@ fn parse_raw_commit(raw: &str) -> Option<RawCommit> {
 impl Git {
     pub fn reword(&self, root: &str, hash: &str, message: &str) -> Result<(), String> {
         let cwd = Path::new(root);
-        if message.trim().is_empty() {
-            return Err("Il messaggio di commit è vuoto".into());
-        }
+        require_message(message)?;
         if self.operation(root)?.is_some() {
             return Err("C'è un'operazione in corso (merge, rebase…): concludila prima".into());
         }
@@ -56,7 +57,7 @@ impl Git {
 
         let mut rewritten: HashMap<String, String> = HashMap::new();
         for commit in order {
-            let raw = parse_raw_commit(&self.text(cwd, &["cat-file", "commit", &commit], true)?).ok_or("Commit illeggibile")?;
+            let raw = parse_raw_commit(&self.text(cwd, &["cat-file", "commit", &commit], true)?).ok_or("Commit illeggibile o con un messaggio non UTF-8: modificalo da terminale")?;
             let text = if commit == target { format!("{}\n", message.trim_end()) } else { raw.message };
             let tree = format!("{commit}^{{tree}}");
             let parents: Vec<String> = raw.parents.iter().map(|parent| rewritten.get(parent).unwrap_or(parent).clone()).collect();
@@ -130,7 +131,7 @@ mod tests {
         let root = sandbox.repo("repo");
         let git = git();
         commit_file(&git, &root, "a.txt", "a\n", "radice");
-        git.create_branch(&root, "feature", true, None).unwrap();
+        git.create_branch(&root, "feature", None).unwrap();
         commit_file(&git, &root, "f.txt", "f\n", "feature");
         git.switch(&root, "main", false).unwrap();
         commit_file(&git, &root, "m.txt", "m\n", "main");

@@ -5,7 +5,6 @@ use std::path::Path;
 
 use super::parse::{parse_log, Commit, LOG_FORMAT};
 use super::runner::{native_path, repo_relative, Git};
-use crate::text::decode;
 
 #[derive(Debug, PartialEq)]
 pub struct ChangedFile {
@@ -114,8 +113,7 @@ impl Git {
     /// Contenuto di `path` a `revision` (`None` se il file lì non esiste).
     pub fn file_at(&self, root: &str, revision: &str, path: &str) -> Result<Option<String>, String> {
         let spec = format!("{revision}:{}", repo_relative(Path::new(root), path)?);
-        let output = self.run(Path::new(root), &["show", &spec], true)?;
-        Ok(output.success.then(|| decode(&output.stdout).content))
+        Ok(self.show(root, &spec)?.map(|file| file.content))
     }
 }
 
@@ -185,7 +183,7 @@ mod tests {
         let root = sandbox.repo("repo");
         let git = git();
         commit_file(&git, &root, "a.txt", "a\n", "base");
-        git.create_branch(&root, "feature", true, None).unwrap();
+        git.create_branch(&root, "feature", None).unwrap();
         let feature_file = commit_file(&git, &root, "f.txt", "f\n", "feature");
         git.switch(&root, "main", false).unwrap();
         commit_file(&git, &root, "m.txt", "m\n", "main");

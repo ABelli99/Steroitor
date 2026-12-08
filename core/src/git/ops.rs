@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use super::parse::{parse_branches, parse_status, Branch, RepoStatus, BRANCH_FORMAT};
-use super::runner::{repo_relative, to_native, Git};
+use super::runner::{repo_relative, Git};
 use crate::text::{decode, TextFile};
 
 const DEFAULT_REMOTE: &str = "origin";
@@ -9,11 +9,6 @@ const DEFAULT_REMOTE: &str = "origin";
 impl Git {
     pub fn version(&self) -> Result<String, String> {
         self.text(&std::env::temp_dir(), &["--version"], true).map(|v| v.trim().to_owned())
-    }
-
-    pub fn repo_root(&self, path: &str) -> Result<Option<String>, String> {
-        let output = self.run(Path::new(path), &["rev-parse", "--show-toplevel"], true)?;
-        Ok(output.success.then(|| to_native(output.text().trim())))
     }
 
     pub fn status(&self, root: &str) -> Result<RepoStatus, String> {
@@ -29,53 +24,68 @@ impl Git {
     }
 
     pub fn head_content(&self, root: &str, path: &str) -> Result<Option<TextFile>, String> {
-        let spec = format!("HEAD:{}", repo_relative(Path::new(root), path)?);
-        let output = self.run(Path::new(root), &["show", &spec], true)?;
+        self.show(root, &format!("HEAD:{}", repo_relative(Path::new(root), path)?))
+    }
+
+    /// Contenuto di un oggetto (`HEAD:file`, `:file`, `:2:file`); `None` se non esiste.
+    pub(crate) fn show(&self, root: &str, spec: &str) -> Result<Option<TextFile>, String> {
+        let output = self.run(Path::new(root), &["show", spec], true)?;
         Ok(output.success.then(|| decode(&output.stdout)))
     }
 
 
     pub fn stage(&self, root: &str, paths: &[String]) -> Result<(), String> {
-        let relative = relative_paths(root, paths)?;
-        let mut args = vec!["add", "-A", "--"];
-        args.extend(relative.iter().map(String::as_str));
-        self.text(Path::new(root), &args, false).map(drop)
+        self.on_paths(root, &["add", "-A"], &relative_paths(root, paths)?)
     }
 
     pub fn unstage(&self, root: &str, paths: &[String]) -> Result<(), String> {
         let relative = relative_paths(root, paths)?;
-        let has_head = self.run(Path::new(root), &["rev-parse", "--verify", "--quiet", "HEAD"], true)?.success;
-        let mut args = if has_head { vec!["restore", "--staged", "--"] } else { vec!["rm", "--cached", "-r", "--quiet", "--"] };
-        args.extend(relative.iter().map(String::as_str));
-        self.text(Path::new(root), &args, false).map(drop)
+        if self.has_head(root)? {
+            return self.on_paths(root, &["restore", "--staged"], &relative);
+        }
+        self.on_paths(root, &["rm", "--cached", "-r", "--quiet"], &relative)
     }
 
     /// Rollback come in IntelliJ: i file presenti in HEAD tornano come in HEAD, nell'index e su disco; quelli solo
     /// aggiunti escono dall'index e restano su disco, non tracciati.
     pub fn rollback(&self, root: &str, paths: &[String]) -> Result<(), String> {
         let relative = relative_paths(root, paths)?;
-        let dir = Path::new(root);
-        let has_head = self.run(dir, &["rev-parse", "--verify", "--quiet", "HEAD"], true)?.success;
-        let in_head = |path: &String| has_head && self.run(dir, &["cat-file", "-e", &format!("HEAD:{path}")], true).is_ok_and(|output| output.success);
-        let (tracked, added): (Vec<&String>, Vec<&String>) = relative.iter().partition(|path| in_head(path));
-        if !tracked.is_empty() {
-            let mut args = vec!["restore", "--source=HEAD", "--staged", "--worktree", "--"];
-            args.extend(tracked.iter().map(|path| path.as_str()));
-            self.text(dir, &args, false)?;
+        let in_head = self.files_in_head(root)?;
+        let (tracked, added): (Vec<String>, Vec<String>) = relative.into_iter().partition(|path| in_head.contains(path));
+        self.on_paths(root, &["restore", "--source=HEAD", "--staged", "--worktree"], &tracked)?;
+        self.on_paths(root, &["rm", "--cached", "--quiet", "--ignore-unmatch"], &added)
+    }
+
+    pub fn commit(&self, root: &str, message: &str) -> Result<(), String> {
+        let message = require_message(message)?;
+        self.text(Path::new(root), &["commit", "-m", message], false).map(drop)
+    }
+
+    pub(crate) fn has_head(&self, root: &str) -> Result<bool, String> {
+        Ok(self.run(Path::new(root), &["rev-parse", "--verify", "--quiet", "HEAD"], true)?.success)
+    }
+
+    /// I percorsi passano sullo stdin: sulla riga di comando Windows si ferma a 32k caratteri.
+    fn on_paths(&self, root: &str, command: &[&str], paths: &[String]) -> Result<(), String> {
+        if paths.is_empty() {
+            return Ok(());
         }
-        if !added.is_empty() {
-            let mut args = vec!["rm", "--cached", "--quiet", "--ignore-unmatch", "--"];
-            args.extend(added.iter().map(|path| path.as_str()));
-            self.text(dir, &args, false)?;
+        let mut args = command.to_vec();
+        args.extend(["--pathspec-from-file=-", "--pathspec-file-nul"]);
+        let input = paths.join("\0");
+        let output = self.run_with_input(Path::new(root), &args, Some(input.as_bytes()), false)?;
+        if !output.success {
+            return Err(output.stderr.trim().to_owned());
         }
         Ok(())
     }
 
-    pub fn commit(&self, root: &str, message: &str) -> Result<(), String> {
-        if message.trim().is_empty() {
-            return Err("Il messaggio di commit è vuoto".into());
+    fn files_in_head(&self, root: &str) -> Result<std::collections::HashSet<String>, String> {
+        if !self.has_head(root)? {
+            return Ok(Default::default());
         }
-        self.text(Path::new(root), &["commit", "-m", message], false).map(drop)
+        let listed = self.text(Path::new(root), &["ls-tree", "-r", "-z", "--name-only", "HEAD"], true)?;
+        Ok(listed.split('\0').filter(|path| !path.is_empty()).map(str::to_owned).collect())
     }
 
     /// Push del branch corrente; se manca l'upstream lo imposta sul remote predefinito.
@@ -104,8 +114,9 @@ impl Git {
         self.text(Path::new(root), args, false).map(drop)
     }
 
-    pub fn create_branch(&self, root: &str, name: &str, checkout: bool, start: Option<&str>) -> Result<(), String> {
-        let mut args = if checkout { vec!["switch", "-c", name] } else { vec!["branch", name] };
+    /// Crea il branch e ci passa sopra.
+    pub fn create_branch(&self, root: &str, name: &str, start: Option<&str>) -> Result<(), String> {
+        let mut args = vec!["switch", "-c", ref_name(name)?];
         args.extend(start);
         self.text(Path::new(root), &args, false).map(drop)
     }
@@ -118,14 +129,17 @@ impl Git {
             return Ok(vec![]);
         }
         let staged = self.text(cwd, &["diff", "--cached", "--name-only", "-z", "--diff-filter=ACMR"], true)?;
-        let files: Vec<&str> = staged.split('\0').filter(|file| !file.is_empty()).collect();
-        if files.is_empty() {
+        let staged: std::collections::HashSet<&str> = staged.split('\0').filter(|file| !file.is_empty()).collect();
+        if staged.is_empty() {
             return Ok(vec![]);
         }
-        let mut args = vec!["grep", "--cached", "-I", "-l", "-z", "-e", "\r", "--"];
-        args.extend(files);
-        let output = self.run(cwd, &args, true)?;
-        Ok(output.text().split('\0').filter(|file| !file.is_empty()).map(str::to_owned).collect())
+        let eol = self.text(cwd, &["ls-files", "--eol", "-z"], true)?;
+        Ok(eol
+            .split('\0')
+            .filter_map(|record| record.split_once('\t'))
+            .filter(|(info, path)| (info.starts_with("i/crlf") || info.starts_with("i/mixed")) && staged.contains(path))
+            .map(|(_, path)| path.to_owned())
+            .collect())
     }
 
     fn default_remote(&self, root: &str) -> Result<String, String> {
@@ -138,6 +152,21 @@ impl Git {
             .map(|remote| remote.to_string())
             .ok_or_else(|| "Nessun remote configurato".into())
     }
+}
+
+/// Un nome scritto dall'utente che inizia con `-` git lo leggerebbe come opzione (`-D` cancella un branch).
+pub(crate) fn ref_name(name: &str) -> Result<&str, String> {
+    if name.starts_with('-') {
+        return Err(format!("Nome non valido: \"{name}\" non può iniziare con -"));
+    }
+    Ok(name)
+}
+
+pub(crate) fn require_message(message: &str) -> Result<&str, String> {
+    if message.trim().is_empty() {
+        return Err("Il messaggio di commit è vuoto".into());
+    }
+    Ok(message)
 }
 
 fn relative_paths(root: &str, paths: &[String]) -> Result<Vec<String>, String> {
@@ -171,7 +200,7 @@ mod tests {
         git.commit(&root, "primo commit").unwrap();
         assert_eq!(status_of(&git, &root, &file), None);
 
-        let log = git.log_filtered(&root, &LogFilter::default(), 0, 10).unwrap();
+        let log = git.log_filtered(&root, &LogFilter::default(), 10).unwrap();
         assert_eq!(log.len(), 1);
         assert_eq!(log[0].subject, "primo commit");
         assert_eq!(git.head_content(&root, &file).unwrap().map(|f| f.content), Some("uno\n".into()));
@@ -215,6 +244,70 @@ mod tests {
     }
 
     #[test]
+    fn rollback_of_a_name_with_brackets_leaves_the_similar_name_alone() {
+        let sandbox = Sandbox::new("rollback-glob");
+        let root = sandbox.repo("repo");
+        let git = git();
+        let bracket = write(&root, "a[1].txt", "uno\n");
+        let plain = write(&root, "a1.txt", "uno\n");
+        git.stage(&root, &[bracket.clone(), plain.clone()]).unwrap();
+        git.commit(&root, "init").unwrap();
+        write(&root, "a[1].txt", "due\n");
+        write(&root, "a1.txt", "due\n");
+
+        git.rollback(&root, &[bracket.clone()]).unwrap();
+
+        assert_eq!(fs::read_to_string(&bracket).unwrap(), "uno\n");
+        assert_eq!(fs::read_to_string(&plain).unwrap(), "due\n");
+    }
+
+    #[test]
+    fn stages_and_unstages_more_files_than_fit_on_a_command_line() {
+        let sandbox = Sandbox::new("many");
+        let root = sandbox.repo("repo");
+        let git = git();
+        let files: Vec<String> = (0..700).map(|n| write(&root, &format!("un-nome-di-file-abbastanza-lungo-da-riempire-la-riga-{n:04}.txt"), "x\n")).collect();
+
+        git.stage(&root, &files).unwrap();
+        assert_eq!(git.status(&root).unwrap().files.iter().filter(|file| file.staged).count(), 700);
+        assert_eq!(git.staged_crlf_files(&root).unwrap(), Vec::<String>::new());
+
+        git.unstage(&root, &files).unwrap();
+        assert_eq!(git.status(&root).unwrap().files.iter().filter(|file| file.staged).count(), 0);
+    }
+
+    #[test]
+    fn unstaging_a_rename_leaves_nothing_in_stage() {
+        let sandbox = Sandbox::new("rename");
+        let root = sandbox.repo("repo");
+        let git = git();
+        let old = write(&root, "a.txt", "uno\n");
+        git.stage(&root, &[old.clone()]).unwrap();
+        git.commit(&root, "init").unwrap();
+        git.text(Path::new(&root), &["mv", "a.txt", "b.txt"], false).unwrap();
+
+        let status = git.status(&root).unwrap();
+        let renamed = status.files.iter().find(|file| file.original.is_some()).unwrap();
+        assert_eq!(renamed.original.as_deref(), Some(old.as_str()));
+        git.unstage(&root, &renamed.paths()).unwrap();
+
+        assert!(git.status(&root).unwrap().files.iter().all(|file| !file.staged));
+    }
+
+    #[test]
+    fn refuses_branch_and_tag_names_that_look_like_options() {
+        let sandbox = Sandbox::new("dash-names");
+        let root = sandbox.repo("repo");
+        let git = git();
+        git.stage(&root, &[write(&root, "a.txt", "a\n")]).unwrap();
+        git.commit(&root, "init").unwrap();
+
+        assert!(git.create_branch(&root, "-D", Some("main")).is_err());
+        assert!(git.create_tag(&root, "-d", "HEAD").is_err());
+        assert!(git.branches(&root).unwrap().iter().any(|branch| branch.name == "main"));
+    }
+
+    #[test]
     fn lists_files_inside_untracked_directories() {
         let sandbox = Sandbox::new("untracked-dir");
         let root = sandbox.repo("repo");
@@ -245,8 +338,7 @@ mod tests {
         git.stage(&root, &[write(&root, "a.txt", "a\n")]).unwrap();
         git.commit(&root, "init").unwrap();
 
-        git.create_branch(&root, "feature", true, None).unwrap();
-        git.create_branch(&root, "other", false, None).unwrap();
+        git.create_branch(&root, "feature", None).unwrap();
         let current: Vec<String> = git.branches(&root).unwrap().into_iter().filter(|b| b.current).map(|b| b.name).collect();
         assert_eq!(current, vec!["feature"]);
 
@@ -276,7 +368,7 @@ mod tests {
         git.fetch(&first).unwrap();
         assert_eq!(git.status(&first).unwrap().branch.behind, 1);
         git.pull(&first, false).unwrap();
-        assert_eq!(git.log_filtered(&first, &LogFilter { reference: Some("main".into()), ..Default::default() }, 0, 1).unwrap()[0].subject, "dal secondo clone");
+        assert_eq!(git.log_filtered(&first, &LogFilter { reference: Some("main".into()), ..Default::default() }, 1).unwrap()[0].subject, "dal secondo clone");
     }
 
     #[test]

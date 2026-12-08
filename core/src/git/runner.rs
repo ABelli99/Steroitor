@@ -55,8 +55,9 @@ impl Git {
     /// Variante completa: stdin opzionale e variabili d'ambiente aggiuntive.
     pub fn run_full(&self, cwd: &Path, args: &[&str], input: Option<&[u8]>, env: &[(&str, &str)], background: bool) -> Result<Output, String> {
         let mut command = Command::new(&self.executable);
+        // Pathspec letterali: `a[1].txt` non deve prendere anche `a1.txt`.
+        command.args(args).current_dir(cwd).env("GIT_OPTIONAL_LOCKS", "0").env("GIT_TERMINAL_PROMPT", "0").env("GIT_EDITOR", "true").env("GIT_LITERAL_PATHSPECS", "1");
         command.envs(env.iter().copied());
-        command.args(args).current_dir(cwd).env("GIT_OPTIONAL_LOCKS", "0").env("GIT_TERMINAL_PROMPT", "0").env("GIT_EDITOR", "true");
         {
             use std::os::windows::process::CommandExt;
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;

@@ -1,8 +1,8 @@
 use std::path::Path;
 
 use super::parse::{parse_blame, parse_log, parse_stashes, BlameLine, Commit, Operation, Stash, LOG_FORMAT, STASH_FORMAT};
+use super::ops::{ref_name, require_message};
 use super::runner::{repo_relative, Git};
-use crate::text::decode;
 
 #[derive(Default, Debug)]
 pub struct LogFilter {
@@ -40,13 +40,12 @@ fn non_empty(value: &Option<String>) -> Option<&str> {
 }
 
 impl Git {
-    pub fn log_filtered(&self, root: &str, filter: &LogFilter, skip: u32, limit: u32) -> Result<Vec<Commit>, String> {
-        let skip = format!("--skip={skip}");
+    pub fn log_filtered(&self, root: &str, filter: &LogFilter, limit: u32) -> Result<Vec<Commit>, String> {
         let limit = format!("--max-count={limit}");
         let author = non_empty(&filter.author).map(|author| format!("--author={author}"));
         let text = non_empty(&filter.text).map(|text| format!("--grep={text}"));
 
-        let mut args = vec!["log", LOG_FORMAT, "--date-order", &skip, &limit];
+        let mut args = vec!["log", LOG_FORMAT, "--date-order", &limit];
         args.extend(author.as_deref());
         if let Some(text) = text.as_deref() {
             args.extend([text, "--regexp-ignore-case", "--fixed-strings"]);
@@ -119,7 +118,7 @@ impl Git {
     }
 
     pub fn create_tag(&self, root: &str, name: &str, hash: &str) -> Result<(), String> {
-        self.text(Path::new(root), &["tag", name, hash], false).map(drop)
+        self.text(Path::new(root), &["tag", ref_name(name)?, hash], false).map(drop)
     }
 
     pub fn merge(&self, root: &str, branch: &str) -> Result<(), String> {
@@ -139,9 +138,7 @@ impl Git {
     pub fn conflict_versions(&self, root: &str, path: &str) -> Result<ConflictVersions, String> {
         let relative = repo_relative(Path::new(root), path)?;
         let stage = |number: u8| -> Result<Option<String>, String> {
-            let spec = format!(":{number}:{relative}");
-            let output = self.run(Path::new(root), &["show", &spec], true)?;
-            Ok(output.success.then(|| decode(&output.stdout).content))
+            Ok(self.show(root, &format!(":{number}:{relative}"))?.map(|file| file.content))
         };
         Ok(ConflictVersions { base: stage(1)?, ours: stage(2)?, theirs: stage(3)? })
     }
@@ -161,9 +158,7 @@ impl Git {
     }
 
     pub fn amend(&self, root: &str, message: &str) -> Result<(), String> {
-        if message.trim().is_empty() {
-            return Err("Il messaggio di commit è vuoto".into());
-        }
+        let message = require_message(message)?;
         self.text(Path::new(root), &["commit", "--amend", "-m", message], false).map(drop)
     }
 
@@ -177,7 +172,12 @@ impl Git {
         if !message.trim().is_empty() {
             args.extend(["-m", message]);
         }
-        self.text(Path::new(root), &args, false).map(drop)
+        // Lo stash usa internamente il pathspec magico `:/`, che con i pathspec letterali non trova niente.
+        let output = self.run_full(Path::new(root), &args, None, &[("GIT_LITERAL_PATHSPECS", "0")], false)?;
+        if !output.success {
+            return Err(output.stderr.trim().to_owned());
+        }
+        Ok(())
     }
 
     pub fn stash_pop(&self, root: &str, name: &str) -> Result<(), String> {
@@ -196,7 +196,7 @@ mod tests {
     use super::*;
 
     fn subjects(git: &Git, root: &str, filter: &LogFilter) -> Vec<String> {
-        git.log_filtered(root, filter, 0, 50).unwrap().into_iter().map(|c| c.subject).collect()
+        git.log_filtered(root, filter, 50).unwrap().into_iter().map(|c| c.subject).collect()
     }
 
     fn head(git: &Git, root: &str) -> String {
@@ -228,7 +228,7 @@ mod tests {
         let root = sandbox.repo("repo");
         let git = git();
         let file = commit_file(&git, &root, "a.txt", "base\n", "base");
-        git.create_branch(&root, "feature", true, None).unwrap();
+        git.create_branch(&root, "feature", None).unwrap();
         commit_file(&git, &root, "a.txt", "feature\n", "feature");
         git.switch(&root, "main", false).unwrap();
         commit_file(&git, &root, "a.txt", "main\n", "main");
@@ -255,7 +255,7 @@ mod tests {
         let root = sandbox.repo("repo");
         let git = git();
         commit_file(&git, &root, "a.txt", "base\n", "base");
-        git.create_branch(&root, "feature", true, None).unwrap();
+        git.create_branch(&root, "feature", None).unwrap();
         commit_file(&git, &root, "a.txt", "feature\n", "feature");
         git.switch(&root, "main", false).unwrap();
         commit_file(&git, &root, "a.txt", "main\n", "main");
@@ -278,7 +278,7 @@ mod tests {
         let git = git();
         commit_file(&git, &root, "a.txt", "a\n", "base");
         let base = head(&git, &root);
-        git.create_branch(&root, "feature", true, None).unwrap();
+        git.create_branch(&root, "feature", None).unwrap();
         commit_file(&git, &root, "b.txt", "b\n", "da prendere");
         let picked = head(&git, &root);
         git.switch(&root, "main", false).unwrap();
@@ -300,7 +300,7 @@ mod tests {
 
         git.checkout_commit(&root, &picked).unwrap();
         assert!(git.status(&root).unwrap().branch.head.is_none(), "detached HEAD");
-        git.create_branch(&root, "dal-commit", false, Some(&base)).unwrap();
+        git.create_branch(&root, "dal-commit", Some(&base)).unwrap();
         let branch_head = git.text(Path::new(&root), &["rev-parse", "dal-commit"], false).unwrap();
         assert_eq!(branch_head.trim(), base);
     }
@@ -334,7 +334,7 @@ mod tests {
 
         git.amend(&root, "messaggio giusto").unwrap();
         assert_eq!(git.last_commit_message(&root).unwrap(), "messaggio giusto");
-        assert_eq!(git.log_filtered(&root, &LogFilter::default(), 0, 10).unwrap().len(), 1);
+        assert_eq!(git.log_filtered(&root, &LogFilter::default(), 10).unwrap().len(), 1);
 
         git.push(&root).unwrap();
         assert!(git.head_is_pushed(&root).unwrap());

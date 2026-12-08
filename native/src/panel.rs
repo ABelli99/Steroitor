@@ -96,6 +96,8 @@ pub struct ChangedFile {
     /// Modifiche nell'index e nel working tree: le due insieme fanno la casella a metà.
     pub staged: bool,
     pub unstaged: bool,
+    /// Percorsi su cui agire con stage, unstage e rollback: per un rename anche quello vecchio.
+    pub paths: Vec<String>,
 }
 
 pub struct BranchEntry {
@@ -990,7 +992,7 @@ impl Panel {
             .filter(|entry| entry.status != FileStatus::Ignored)
             .map(|entry| {
                 let relative = Path::new(&entry.path).strip_prefix(root).map_or_else(|_| entry.path.clone(), |path| path.to_string_lossy().into_owned());
-                ChangedFile { path: entry.path.clone(), relative, status: entry.status, staged: entry.staged, unstaged: entry.unstaged }
+                ChangedFile { path: entry.path.clone(), relative, status: entry.status, staged: entry.staged, unstaged: entry.unstaged, paths: entry.paths() }
             })
             .collect();
         let conflicts = files.iter().filter(|file| file.status == FileStatus::Conflict).count();

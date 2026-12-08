@@ -9,7 +9,7 @@ impl Git {
     pub fn clone_repo(&self, url: &str, target: &str) -> Result<(), String> {
         let parent = Path::new(target).parent().ok_or("Percorso di destinazione non valido")?;
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        self.text(parent, &["clone", "--progress", url, target], false).map(drop)
+        self.text(parent, &["clone", "--progress", "--", url, target], false).map(drop)
     }
 
     pub fn init_repo(&self, path: &str) -> Result<(), String> {
@@ -33,7 +33,7 @@ mod tests {
         // Con core.autocrlf=true (default di Git for Windows) il checkout scrive CRLF: conta il contenuto.
         let content = std::fs::read_to_string(std::path::Path::new(&target).join("a.txt")).unwrap();
         assert_eq!(content.replace("\r\n", "\n"), "a\n");
-        assert_eq!(git.repo_root(&target).unwrap().map(|root| root.to_lowercase()), Some(target.to_lowercase()));
+        assert!(std::path::Path::new(&target).join(".git").is_dir());
     }
 
     #[test]
@@ -50,8 +50,17 @@ mod tests {
         let folder = sandbox.0.join("plain");
         std::fs::create_dir_all(&folder).unwrap();
         let path = folder.to_string_lossy().into_owned();
-        assert_eq!(git().repo_root(&path).unwrap(), None);
         git().init_repo(&path).unwrap();
-        assert!(git().repo_root(&path).unwrap().is_some());
+        assert!(folder.join(".git").is_dir());
+    }
+
+    #[test]
+    fn clone_does_not_read_an_url_starting_with_a_dash_as_an_option() {
+        let sandbox = Sandbox::new("clone-dash");
+        let target = sandbox.0.join("copy").to_string_lossy().into_owned();
+        let marker = sandbox.0.join("eseguito");
+        let url = format!("--upload-pack=cmd /c echo x > \"{}\"", marker.display());
+        assert!(git().clone_repo(&url, &target).is_err());
+        assert!(!marker.exists());
     }
 }

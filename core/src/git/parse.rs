@@ -29,6 +29,15 @@ pub struct StatusEntry {
     pub staged: bool,
     /// Ci sono modifiche nel working tree non ancora nell'index.
     pub unstaged: bool,
+    /// Percorso prima di un rename: va tolto dallo stage o ripristinato insieme a `path`.
+    pub original: Option<String>,
+}
+
+impl StatusEntry {
+    /// I percorsi su cui agire: per un rename anche quello vecchio, altrimenti la sua cancellazione resta in stage.
+    pub fn paths(&self) -> Vec<String> {
+        std::iter::once(self.path.clone()).chain(self.original.clone()).collect()
+    }
 }
 
 /// Operazione lasciata a metà da un conflitto: si conclude con continue o abort.
@@ -67,9 +76,9 @@ pub fn parse_status(root: &Path, raw: &str) -> RepoStatus {
     while let Some(record) = records.next() {
         let tracked = |relative: &str, xy: &str| {
             let (status, staged, unstaged) = classify(xy);
-            StatusEntry { path: native_path(root, relative), status, staged, unstaged }
+            StatusEntry { path: native_path(root, relative), status, staged, unstaged, original: None }
         };
-        let other = |relative: &str, status| StatusEntry { path: native_path(root, relative), status, staged: false, unstaged: true };
+        let other = |relative: &str, status| StatusEntry { path: native_path(root, relative), status, staged: false, unstaged: true, original: None };
 
         match record.split_once(' ') {
             Some(("#", header)) => match header.split_once(' ') {
@@ -96,10 +105,10 @@ pub fn parse_status(root: &Path, raw: &str) -> RepoStatus {
             }
             Some(("2", rest)) => {
                 let fields: Vec<&str> = rest.splitn(9, ' ').collect();
+                let original = records.next().map(|relative| native_path(root, relative));
                 if let [xy, .., path] = fields.as_slice() {
-                    files.push(tracked(path, xy));
+                    files.push(StatusEntry { original, ..tracked(path, xy) });
                 }
-                records.next();
             }
             Some(("u", rest)) => {
                 if let Some(path) = rest.splitn(10, ' ').nth(9) {
