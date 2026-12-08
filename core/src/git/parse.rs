@@ -352,7 +352,7 @@ summary Version of a.txt from a.txt
 
     #[test]
     fn parses_log_records_with_multiline_bodies() {
-        let raw = "aaa\0a\0Ada\0ada@x.it\01700000000\0p1 p2\0HEAD -> main, origin/main\0Merge\0riga 1\nriga 2\n\x1e\nbbb\0b\0Bob\0bob@x.it\01690000000\0\0\0Initial\0\x1e\n";
+        let raw = "aaa\0a\0Ada\0ada@x.it\ 1700000000\0p1 p2\0HEAD -> main, origin/main\0Merge\0riga 1\nriga 2\n\x1e\nbbb\0b\0Bob\0bob@x.it\ 1690000000\0\0\0Initial\0\x1e\n";
         let commits = parse_log(raw);
         assert_eq!(commits.len(), 2);
         assert_eq!(commits[0].parents, vec!["p1", "p2"]);

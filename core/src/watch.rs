@@ -2,8 +2,9 @@ use crate::repos::find_repos;
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use notify_debouncer_mini::notify::{RecommendedWatcher, RecursiveMode};
 use notify_debouncer_mini::{new_debouncer, DebounceEventResult, Debouncer};
-use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap};
+use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
 const DEBOUNCE: Duration = Duration::from_millis(200);
@@ -11,21 +12,53 @@ const ALWAYS_SKIPPED: &[&str] = &[".git", "node_modules"];
 
 pub struct ChangeFilter {
     pub root: PathBuf,
-    /// Il .gitignore della cartella e quello di ogni repository annidato, ognuno valido sotto la sua directory.
-    gitignores: Vec<Gitignore>,
+    /// Il .gitignore di ogni cartella già incontrata (None se non ne ha), letto la prima volta che serve.
+    gitignores: RefCell<HashMap<PathBuf, Option<Gitignore>>>,
+    /// Metadati dei submodule e dei worktree (il loro `.git` è un file che punta altrove) → repository.
+    linked: Vec<(PathBuf, PathBuf)>,
 }
 
-fn gitignore_of(dir: &Path) -> Gitignore {
+fn gitignore_in(dir: &Path) -> Option<Gitignore> {
+    let file = dir.join(".gitignore");
+    if !file.is_file() {
+        return None;
+    }
     let mut builder = GitignoreBuilder::new(dir);
-    builder.add(dir.join(".gitignore"));
-    builder.build().unwrap_or_else(|_| Gitignore::empty())
+    builder.add(file);
+    builder.build().ok()
+}
+
+/// La cartella dei metadati di un submodule o di un worktree: il loro `.git` è un file `gitdir: <percorso>`.
+pub fn linked_git_dir(repo: &Path) -> Option<PathBuf> {
+    let text = std::fs::read_to_string(repo.join(".git")).ok()?;
+    let target = text.trim().strip_prefix("gitdir:")?.trim();
+    Some(normalize(&repo.join(target)))
+}
+
+/// Toglie `.` e `..` senza toccare il disco: i percorsi degli eventi del watcher non sono canonici.
+fn normalize(path: &Path) -> PathBuf {
+    path.components().fold(PathBuf::new(), |mut normal, part| {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                normal.pop();
+            }
+            part => normal.push(part),
+        }
+        normal
+    })
+}
+
+/// Un cambio dentro i metadati Git che tocca branch, index o refs (non oggetti, log, lock o submodule).
+fn is_relevant_metadata(inside: &Path, path: &Path) -> bool {
+    let is_lock = path.extension().is_some_and(|extension| extension == "lock");
+    !is_lock && !["objects", "logs", "modules"].iter().any(|skip| inside.starts_with(skip))
 }
 
 impl ChangeFilter {
     pub fn new(root: &Path) -> Self {
-        let mut dirs = vec![root.to_path_buf()];
-        dirs.extend(find_repos(root).into_iter().filter(|repo| repo != root));
-        Self { root: root.to_path_buf(), gitignores: dirs.iter().map(|dir| gitignore_of(dir)).collect() }
+        let linked = find_repos(root).into_iter().filter_map(|repo| linked_git_dir(&repo).map(|dir| (dir, repo))).collect();
+        Self { root: root.to_path_buf(), gitignores: RefCell::default(), linked }
     }
 
     pub fn is_relevant(&self, path: &Path) -> bool {
@@ -37,11 +70,33 @@ impl ChangeFilter {
             return false;
         }
         let is_dir = path.is_dir();
-        !self
-            .gitignores
-            .iter()
-            .filter(|gitignore| path.starts_with(gitignore.path()))
-            .any(|gitignore| gitignore.matched_path_or_any_parents(path, is_dir).is_ignore())
+        let mut gitignores = self.gitignores.borrow_mut();
+        let mut dirs = path.ancestors().skip(1).take_while(|dir| dir.starts_with(&self.root));
+        !dirs.any(|dir| {
+            let gitignore = gitignores.entry(dir.to_path_buf()).or_insert_with(|| gitignore_in(dir));
+            gitignore.as_ref().is_some_and(|gitignore| gitignore.matched_path_or_any_parents(path, is_dir).is_ignore())
+        })
+    }
+
+    /// Un .gitignore cambiato si rilegge al prossimo uso.
+    pub fn forget(&self, gitignore: &Path) {
+        if let Some(dir) = gitignore.parent() {
+            self.gitignores.borrow_mut().remove(dir);
+        }
+    }
+
+    /// Repository i cui metadati Git sono cambiati: anche submodule e worktree, che li tengono altrove.
+    pub fn changed_repo(&self, path: &Path) -> Option<PathBuf> {
+        let linked = self.linked.iter().find_map(|(dir, repo)| path.strip_prefix(dir).ok().map(|inside| (inside, repo)));
+        if let Some((inside, repo)) = linked {
+            return is_relevant_metadata(inside, path).then(|| repo.clone());
+        }
+        changed_repo(&self.root, path)
+    }
+
+    /// Cartelle dei metadati collegati fuori da `root`, da osservare a parte.
+    fn outside_dirs(&self) -> Vec<PathBuf> {
+        self.linked.iter().map(|(dir, _)| dir.clone()).filter(|dir| !dir.starts_with(&self.root)).collect()
     }
 }
 
@@ -52,11 +107,7 @@ pub fn changed_repo(root: &Path, path: &Path) -> Option<PathBuf> {
     let parts: Vec<_> = relative.components().collect();
     let git_at = parts.iter().position(|part| part.as_os_str() == ".git")?;
     let inside: PathBuf = parts[git_at + 1..].iter().collect();
-    let is_lock = path.extension().is_some_and(|extension| extension == "lock");
-    if is_lock || inside.starts_with("objects") || inside.starts_with("logs") || inside.starts_with("modules") {
-        return None;
-    }
-    Some(parts[..git_at].iter().fold(root.to_path_buf(), |repo, part| repo.join(part)))
+    is_relevant_metadata(&inside, path).then(|| parts[..git_at].iter().fold(root.to_path_buf(), |repo, part| repo.join(part)))
 }
 
 /// Directory il cui contenuto è cambiato: il frontend ricarica solo quelle già aperte.
@@ -78,12 +129,15 @@ fn changes_the_filter(path: &Path) -> bool {
 /// Cambi sotto `root`, a gruppi: i repository con metadati Git cambiati e le directory il cui contenuto è cambiato.
 pub fn watch(root: &Path, on_change: impl Fn(Vec<PathBuf>, Vec<String>) + Send + 'static) -> Result<Debouncer<RecommendedWatcher>, String> {
     let mut filter = ChangeFilter::new(root);
+    let outside = filter.outside_dirs();
     let mut debouncer = new_debouncer(DEBOUNCE, move |result: DebounceEventResult| {
         let Ok(events) = result else { return };
-        if events.iter().any(|event| changes_the_filter(&event.path)) {
+        // shortcut: un worktree nato dopo l'apertura con i metadati fuori dalla cartella si vede solo riaprendola.
+        if events.iter().any(|event| event.path.file_name().is_some_and(|name| name == ".git")) {
             filter = ChangeFilter::new(&filter.root);
         }
-        let repos: BTreeSet<PathBuf> = events.iter().filter_map(|event| changed_repo(&filter.root, &event.path)).collect();
+        events.iter().filter(|event| changes_the_filter(&event.path)).for_each(|event| filter.forget(&event.path));
+        let repos: BTreeSet<PathBuf> = events.iter().filter_map(|event| filter.changed_repo(&event.path)).collect();
         let dirs = changed_dirs(&filter, events.into_iter().map(|event| event.path));
         if !repos.is_empty() || !dirs.is_empty() {
             on_change(repos.into_iter().collect(), dirs);
@@ -91,6 +145,10 @@ pub fn watch(root: &Path, on_change: impl Fn(Vec<PathBuf>, Vec<String>) + Send +
     })
     .map_err(|e| e.to_string())?;
     debouncer.watcher().watch(root, RecursiveMode::Recursive).map_err(|e| e.to_string())?;
+    for dir in outside {
+        // Un worktree con i metadati spariti non deve impedire di osservare la cartella.
+        let _ = debouncer.watcher().watch(&dir, RecursiveMode::Recursive);
+    }
     Ok(debouncer)
 }
 
@@ -125,6 +183,53 @@ mod tests {
         assert!(!filter.is_relevant(&fe.join("dist").join("main.js")));
         assert!(filter.is_relevant(&fe.join("src").join("main.ts")));
         assert!(filter.is_relevant(&root.join("dist").join("notes.txt")));
+    }
+
+    fn sandbox(name: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("steroitor-watcher-{name}-{nanos}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn applies_the_gitignore_of_a_subfolder_below_it() {
+        let root = sandbox("subfolder");
+        std::fs::create_dir_all(root.join("web")).unwrap();
+        std::fs::write(root.join("web").join(".gitignore"), "dist/\n").unwrap();
+        let filter = ChangeFilter::new(&root);
+
+        assert!(!filter.is_relevant(&root.join("web").join("dist").join("main.js")));
+        assert!(filter.is_relevant(&root.join("dist").join("notes.txt")));
+    }
+
+    #[test]
+    fn a_gitignore_written_after_opening_applies_once_reported() {
+        let root = sandbox("late-gitignore");
+        let filter = ChangeFilter::new(&root);
+        let built = root.join("out").join("a.js");
+        assert!(filter.is_relevant(&built));
+
+        std::fs::write(root.join(".gitignore"), "out/\n").unwrap();
+        filter.forget(&root.join(".gitignore"));
+
+        assert!(!filter.is_relevant(&built));
+    }
+
+    #[test]
+    fn follows_the_gitdir_of_submodules_and_worktrees() {
+        let root = sandbox("linked");
+        let sub = root.join("lib");
+        std::fs::create_dir_all(root.join(".git").join("modules").join("lib")).unwrap();
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::write(sub.join(".git"), "gitdir: ../.git/modules/lib\n").unwrap();
+        let filter = ChangeFilter::new(&root);
+
+        let index = root.join(".git").join("modules").join("lib").join("index");
+        assert_eq!(filter.changed_repo(&index), Some(sub.clone()));
+        assert_eq!(filter.changed_repo(&root.join(".git").join("modules").join("lib").join("objects").join("ab")), None);
+        assert_eq!(filter.changed_repo(&root.join(".git").join("HEAD")), Some(root.clone()));
+        assert_eq!(linked_git_dir(&root), None, "una .git cartella non è un collegamento");
     }
 
     #[test]
