@@ -128,6 +128,18 @@ pub fn rename_path(path: String, new_name: String) -> Result<String, String> {
     Ok(display(target))
 }
 
+/// Scrive in un file temporaneo accanto e lo rinomina sopra `file`: un'interruzione non lascia il file a metà.
+/// shortcut: un symlink viene sostituito da un file normale; se servisse, risolverlo prima con `canonicalize`.
+pub fn write_atomic(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut name = file.file_name().unwrap_or_default().to_os_string();
+    name.push(".steroitor-tmp");
+    let temporary = file.with_file_name(name);
+    fs::write(&temporary, bytes)?;
+    fs::rename(&temporary, file).inspect_err(|_| {
+        let _ = fs::remove_file(&temporary);
+    })
+}
+
 pub fn delete_to_trash(path: String) -> Result<(), String> {
     trash::delete(&path).map_err(|e| format!("Impossibile eliminare {path}: {e}"))
 }
@@ -149,6 +161,20 @@ mod tests {
             assert!(validate_name(name).is_err(), "{name:?} dovrebbe essere rifiutato");
         }
         assert_eq!(validate_name("  note.txt ").unwrap(), "note.txt");
+    }
+
+    #[test]
+    fn atomic_write_replaces_the_file_and_leaves_no_temporary_behind() {
+        let base = std::env::temp_dir().join(format!("steroitor-atomic-{}", std::process::id()));
+        fs::create_dir_all(&base).unwrap();
+        let file = base.join("a.txt");
+        fs::write(&file, "vecchio").unwrap();
+
+        write_atomic(&file, b"nuovo").unwrap();
+
+        assert_eq!(fs::read_to_string(&file).unwrap(), "nuovo");
+        assert_eq!(fs::read_dir(&base).unwrap().count(), 1);
+        let _ = fs::remove_dir_all(base);
     }
 
     #[test]

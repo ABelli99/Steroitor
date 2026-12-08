@@ -71,6 +71,11 @@ const SCI_LINESONSCREEN: u32 = 2370;
 const SCI_VISIBLEFROMDOCLINE: u32 = 2220;
 /// Il watcher (altro thread) avvisa la finestra con questo messaggio; le cartelle cambiate aspettano in `changes`.
 const WM_FILES_CHANGED: u32 = WM_APP + 1;
+/// Apre i file in `pending_open`, arrivati da un'altra istanza.
+const WM_OPEN_PENDING: u32 = WM_APP + 4;
+/// Timer che salva la sessione mentre ci sono modifiche non salvate: un crash o un riavvio non le perdono.
+const SESSION_TIMER: usize = 5;
+const SESSION_DELAY_MS: u32 = 30_000;
 const VCS_COMMIT: usize = 8;
 const VCS_FETCH_ALL: usize = 9;
 const VCS_HISTORY: usize = 10;
@@ -103,7 +108,8 @@ const SCI_MARKERNEXT: u32 = 2047;
 const SCI_GOTOLINE: u32 = 2024;
 const SCN_MARGINRIGHTCLICK: u32 = 2031;
 const TREE_INDENT: i32 = 14;
-const HEADER_FONT_PX: i32 = 11;const MARKER_TIMER: usize = 1;
+const HEADER_FONT_PX: i32 = 11;
+const MARKER_TIMER: usize = 1;
 const MARKER_DELAY_MS: u32 = 300;
 const GIT_MARGIN: usize = 1;
 const BLAME_MARGIN: usize = 2;
@@ -254,6 +260,9 @@ pub struct App {
     worker: Worker,
     compare: &'static Compare,
     plugins: Host,
+    /// File da aprire mandati da un'altra istanza mentre era aperto un modale.
+    pending_open: RefCell<Vec<PathBuf>>,
+    session_pending: Cell<bool>,
     /// Simbolo sottolineato con Ctrl premuto (inizio, fine).
     link: Cell<Option<(usize, usize)>>,
     repos: RefCell<Vec<Repo>>,
@@ -513,6 +522,8 @@ impl App {
             settings: RefCell::new(settings),
             worker,
             plugins: Host::new(hwnd, crate::session::data_dir(), palette),
+            pending_open: RefCell::new(Vec::new()),
+            session_pending: Cell::new(false),
             link: Cell::new(None),
             repos: RefCell::new(Vec::new()),
             colors: RefCell::new(FileColors::default()),
@@ -1007,9 +1018,11 @@ impl App {
             return false;
         }
         let index = self.active.get();
-        let (current, name, encoding, bom) = {
+        // Il testo si legge prima del dialogo: mentre è aperto un'altra istanza può far cambiare la tab attiva.
+        let text = self.sci.text();
+        let (current, name, mut encoding, mut bom, modified) = {
             let doc = &self.docs.borrow()[index];
-            (doc.path.clone(), doc.name(), doc.encoding.clone(), doc.bom)
+            (doc.path.clone(), doc.name(), doc.encoding.clone(), doc.bom, doc.modified)
         };
         let path = match current.clone().filter(|_| !ask) {
             Some(path) => path,
@@ -1018,16 +1031,34 @@ impl App {
                 None => return false,
             },
         };
-        let written = encode(&self.sci.text(), &encoding, bom).and_then(|bytes| std::fs::write(&path, bytes).map_err(|e| e.to_string()));
-        if let Err(error) = written {
+        if self.active.get() != index {
+            self.activate(index);
+        }
+        let changed_path = current.as_deref() != Some(path.as_path());
+        let on_disk = modified_time(&path);
+        if !changed_path && on_disk.is_some() && on_disk != modified && message_box(self.hwnd, &format!("{} è cambiato sul disco dopo l'apertura. Sovrascriverlo?", path.display()), MB_YESNO | MB_ICONWARNING) != IDYES {
+            return false;
+        }
+        let bytes = match encode(&text, &encoding, bom) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                if message_box(self.hwnd, &format!("{error}\n\nSalvare il file in UTF-8?"), MB_YESNO | MB_ICONWARNING) != IDYES {
+                    return false;
+                }
+                (encoding, bom) = ("UTF-8".to_string(), false);
+                text.clone().into_bytes()
+            }
+        };
+        if let Err(error) = steroitor_core::fs::write_atomic(&path, &bytes) {
             message_box(self.hwnd, &format!("Impossibile salvare {}:\n{error}", path.display()), MB_ICONERROR);
             return false;
         }
-        let changed_path = current.as_deref() != Some(path.as_path());
         let language = lang::detect(&path);
         {
             let mut docs = self.docs.borrow_mut();
             docs[index].modified = modified_time(&path);
+            docs[index].encoding = encoding;
+            docs[index].bom = bom;
             if changed_path {
                 docs[index].path = Some(path);
                 docs[index].language = language;
@@ -1485,7 +1516,9 @@ impl App {
             }
             Action::Deleted(path) => {
                 // Le tab dei file eliminati si chiudono, tranne quelle con modifiche: si possono ancora salvare.
-                while let Some(index) = self.docs.borrow().iter().position(|doc| !doc.dirty && doc.path.as_deref().is_some_and(|file| file.starts_with(&path))) {
+                loop {
+                    let deleted = self.docs.borrow().iter().position(|doc| !doc.dirty && doc.path.as_deref().is_some_and(|file| file.starts_with(&path)));
+                    let Some(index) = deleted else { break };
                     self.remove(index);
                 }
             }
@@ -1835,6 +1868,11 @@ impl App {
             SCN_MODIFIED => {
                 // SAFETY: timer della finestra principale; se esiste già viene solo riavviato.
                 unsafe { SetTimer(self.hwnd, MARKER_TIMER, MARKER_DELAY_MS, None) };
+                // Il salvataggio della sessione non si riavvia a ogni tasto, o scrivendo di continuo non partirebbe mai.
+                if !self.session_pending.replace(true) {
+                    // SAFETY: timer della finestra principale.
+                    unsafe { SetTimer(self.hwnd, SESSION_TIMER, SESSION_DELAY_MS, None) };
+                }
                 self.with_plugins(|plugins, _, settings, path| plugins.on_modified(settings, path));
             }
             SCN_CHARADDED => {
@@ -2304,8 +2342,7 @@ impl App {
                     }
                     if head_moved {
                         // Commit, checkout, reset: il contenuto in HEAD dei file di questo repository va riletto.
-                        let prefix = crate::git::key(&root);
-                        self.heads.borrow_mut().retain(|key, _| !key.starts_with(&prefix));
+                        self.heads.borrow_mut().retain(|key, _| !crate::git::is_within(Path::new(key), &root));
                         self.update_markers();
                     }
                     // SAFETY: controllo valido; ridisegno per i nuovi colori.
@@ -3769,6 +3806,10 @@ fn point(lparam: LPARAM) -> (i32, i32) {
 
 unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     let Some(app) = app() else { return DefWindowProcW(hwnd, message, wparam, lparam) };
+    let asynchronous = matches!(message, WM_GIT_EVENT | WM_FILES_CHANGED | WM_OPEN_PENDING | WM_TIMER | plugins::WM_PLUGIN_EVENT | crate::compare::WM_COMPARE_OPEN);
+    if asynchronous && crate::modal::defer(hwnd, message, wparam, lparam) {
+        return 0;
+    }
     match message {
         WM_SIZE => {
             app.layout();
@@ -3866,11 +3907,10 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, 
                 };
             }
             if header.hwndFrom == app.explorer.hwnd() {
-                let (result, action) = {
-                    let repos = app.repos.borrow();
-                    let in_repo = |path: &Path| repo_of(&repos, path).is_some();
-                    app.explorer.on_notify(hwnd, header, lparam, &in_repo)
-                };
+                // Il menu e le conferme dell'explorer girano un ciclo di messaggi: i repository non restano in prestito.
+                let roots: Vec<PathBuf> = app.repos.borrow().iter().map(|repo| repo.root.clone()).collect();
+                let in_repo = |path: &Path| roots.iter().any(|root| crate::git::is_within(path, root));
+                let (result, action) = app.explorer.on_notify(hwnd, header, lparam, &in_repo);
                 if let Some(action) = action {
                     app.on_explorer_action(action);
                 }
@@ -4012,13 +4052,35 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, 
             DestroyWindow(hwnd);
             0
         }
+        // Logoff, riavvio, aggiornamenti di Windows: niente WM_CLOSE, la sessione (testo non salvato compreso) va scritta qui.
+        WM_ENDSESSION => {
+            if wparam != 0 {
+                app.save_session();
+            }
+            0
+        }
+        WM_TIMER if wparam == SESSION_TIMER => {
+            KillTimer(hwnd, SESSION_TIMER);
+            app.session_pending.set(false);
+            app.save_session();
+            0
+        }
+        // I dati valgono solo durante la chiamata: i percorsi si copiano e si aprono dal ciclo principale.
         WM_COPYDATA => {
             let data = &*(lparam as *const windows_sys::Win32::System::DataExchange::COPYDATASTRUCT);
             if data.dwData == COPYDATA_OPEN && !data.lpData.is_null() {
                 let text = String::from_utf16_lossy(std::slice::from_raw_parts(data.lpData as *const u16, data.cbData as usize / 2));
-                app.open_paths(text.lines().filter(|line| !line.is_empty()).map(PathBuf::from).collect());
+                app.pending_open.borrow_mut().extend(text.lines().filter(|line| !line.is_empty()).map(PathBuf::from));
+                PostMessageW(hwnd, WM_OPEN_PENDING, 0, 0);
             }
             1
+        }
+        WM_OPEN_PENDING => {
+            let paths = app.pending_open.take();
+            if !paths.is_empty() {
+                app.open_paths(paths);
+            }
+            0
         }
         WM_DESTROY => {
             app.panel.terminals.borrow_mut().drain(..).for_each(|terminal| terminal.close());

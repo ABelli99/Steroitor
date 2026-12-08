@@ -13,6 +13,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{SetFocus, VK_DOWN, VK_ESCA
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 use crate::dialogs::wide;
+use crate::modal::{self, Flow};
 use crate::paint::{fill, frame, round_rect, text, text_width};
 use crate::theme::Palette;
 
@@ -344,6 +345,38 @@ fn window(owner: HWND) -> HWND {
 
 /// Mostra il menu al puntatore (sopra il puntatore con `above`, come il menu VCS della status bar);
 /// l'id della voce scelta, 0 se chiuso senza scegliere.
+/// Tastiera del menu: frecce per muoversi, Invio/Spazio/→ per scegliere o entrare, ← per tornare indietro.
+fn on_key(hwnd: HWND, key: u16) -> Flow<usize> {
+    match key {
+        VK_ESCAPE => return Flow::Exit(0),
+        VK_UP | VK_DOWN => {
+            STATE.with(|state| {
+                if let Some(state) = state.borrow_mut().as_mut() {
+                    step(state, key == VK_DOWN);
+                }
+            });
+            // SAFETY: finestra del menu valida finché il ciclo gira.
+            unsafe { InvalidateRect(hwnd, std::ptr::null(), 0) };
+        }
+        VK_RETURN | VK_SPACE | VK_RIGHT => {
+            let hot = STATE.with(|state| state.borrow().as_ref().and_then(|state| state.hot.filter(|&hot| key != VK_RIGHT || matches!(shown(state).get(hot), Some(Entry::Sub(..))))));
+            if let Some(hot) = hot {
+                // SAFETY: finestra del menu valida finché il ciclo gira.
+                unsafe { choose(hwnd, hot) };
+            }
+        }
+        VK_LEFT => {
+            let back = STATE.with(|state| state.borrow().as_ref().filter(|state| state.stack.len() > 1).map(|state| shown(state).len() - 1));
+            if let Some(back) = back {
+                // SAFETY: come sopra.
+                unsafe { choose(hwnd, back) };
+            }
+        }
+        _ => {}
+    }
+    Flow::Skip
+}
+
 pub fn show(owner: HWND, entries: Vec<Entry>, above: bool) -> usize {
     let Some((palette, font)) = STYLE.with(Cell::get) else { return 0 };
     let hwnd = window(owner);
@@ -381,51 +414,17 @@ pub fn show(owner: HWND, entries: Vec<Entry>, above: bool) -> usize {
         SetFocus(hwnd);
         InvalidateRect(hwnd, std::ptr::null(), 0);
 
-        let mut msg: MSG = std::mem::zeroed();
-        let chosen = loop {
-            if let Some(done) = STATE.with(|state| state.borrow().as_ref().and_then(|state| state.done)) {
-                break done;
-            }
-            if GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) <= 0 {
-                // WM_QUIT arrivato col menu aperto: va rimesso in coda per il ciclo principale.
-                PostQuitMessage(0);
-                break 0;
-            }
+        let done = || STATE.with(|state| state.borrow().as_ref().and_then(|state| state.done));
+        let chosen = modal::message_loop(0, done, |msg| {
             if matches!(msg.message, WM_KEYDOWN | WM_SYSKEYDOWN) {
-                let key = msg.wParam as u16;
-                match key {
-                    VK_ESCAPE => break 0,
-                    VK_UP | VK_DOWN => {
-                        STATE.with(|state| {
-                            if let Some(state) = state.borrow_mut().as_mut() {
-                                step(state, key == VK_DOWN);
-                            }
-                        });
-                        InvalidateRect(hwnd, std::ptr::null(), 0);
-                    }
-                    VK_RETURN | VK_SPACE | VK_RIGHT => {
-                        let hot = STATE.with(|state| state.borrow().as_ref().and_then(|state| state.hot.filter(|&hot| key != VK_RIGHT || matches!(shown(state).get(hot), Some(Entry::Sub(..))))));
-                        if let Some(hot) = hot {
-                            choose(hwnd, hot);
-                        }
-                    }
-                    VK_LEFT => {
-                        let back = STATE.with(|state| state.borrow().as_ref().filter(|state| state.stack.len() > 1).map(|state| shown(state).len() - 1));
-                        if let Some(back) = back {
-                            choose(hwnd, back);
-                        }
-                    }
-                    _ => {}
-                }
-                continue;
+                return on_key(hwnd, msg.wParam as u16);
             }
             // I clic fuori dal menu lo chiudono; quello sul menu arriva alla sua finestra.
             if matches!(msg.message, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_NCLBUTTONDOWN | WM_NCRBUTTONDOWN) && msg.hwnd != hwnd {
-                break 0;
+                return Flow::Exit(0);
             }
-            TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-        };
+            Flow::Dispatch
+        });
         let state = STATE.with(|slot| slot.borrow_mut().take());
         ShowWindow(hwnd, SW_HIDE);
         SetForegroundWindow(owner);

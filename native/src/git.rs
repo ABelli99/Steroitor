@@ -247,8 +247,14 @@ pub fn repo_name(url: &str) -> Option<String> {
 
 /// Repository che contiene `path`: il più interno, per le cartelle con più repository annidati.
 pub fn repo_of<'a>(repos: &'a [Repo], path: &Path) -> Option<&'a Repo> {
-    let key = key(path);
-    repos.iter().filter(|repo| key.starts_with(&self::key(&repo.root))).max_by_key(|repo| repo.root.as_os_str().len())
+    repos.iter().filter(|repo| is_within(path, &repo.root)).max_by_key(|repo| repo.root.as_os_str().len())
+}
+
+/// `path` è `root` o sta dentro `root`, senza distinguere maiuscole: `C:\p\fe2` non sta in `C:\p\fe`.
+pub fn is_within(path: &Path, root: &Path) -> bool {
+    let (path, root) = (key(path), key(root));
+    let Some(rest) = path.strip_prefix(root.trim_end_matches('\\')) else { return false };
+    rest.is_empty() || rest.starts_with('\\')
 }
 
 /// Righe cambiate rispetto a HEAD, per i marker nel gutter (numeri di riga 0-based del testo attuale).
@@ -279,6 +285,14 @@ pub fn line_changes(head: &str, current: &str) -> LineChanges {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sibling_folder_with_the_same_prefix_is_not_inside_the_repository() {
+        assert!(is_within(Path::new(r"C:\p\FE\src\a.rs"), Path::new(r"c:\p\fe")));
+        assert!(is_within(Path::new(r"C:\p\fe"), Path::new(r"C:\p\fe")));
+        assert!(is_within(Path::new(r"D:\x"), Path::new(r"D:\")));
+        assert!(!is_within(Path::new(r"C:\p\fe2\a.rs"), Path::new(r"C:\p\fe")));
+    }
 
     #[test]
     fn classifies_changed_lines_ignoring_line_endings() {

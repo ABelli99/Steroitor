@@ -11,6 +11,7 @@ use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, SetFocus, VK_DOWN, VK_ESCAPE, VK_NEXT, VK_PRIOR, VK_RETURN, VK_UP};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
+use crate::modal::Flow;
 use crate::dialogs::wide;
 use crate::find::window_text;
 use crate::list::{decode_event, List, ListEvent, RowPaint, WM_LIST_EVENT, WM_LIST_PAINT};
@@ -251,42 +252,32 @@ pub fn pick(owner: HWND, palette: &Palette, font: HFONT, root: &Path, files: Vec
         EnableWindow(owner, 0);
         ShowWindow(ui.hwnd, SW_SHOW);
         SetFocus(ui.edit);
-        let mut msg: MSG = std::mem::zeroed();
-        let accepted = loop {
-            if let Some(done) = STATE.with(|state| state.borrow().as_ref().and_then(|state| state.done)) {
-                break done;
-            }
-            if GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) <= 0 {
-                // WM_QUIT arrivato durante il riquadro: va rimesso in coda per il ciclo principale.
-                PostQuitMessage(0);
-                break false;
-            }
-            if msg.message == WM_KEYDOWN {
-                let key = msg.wParam as u16;
-                let rows = STATE.with(|state| state.borrow().as_ref().map_or(0, |state| state.shown.len()));
-                let current = ui.list.selected().unwrap_or(0) as isize;
-                let step = match key {
-                    VK_RETURN => break rows > 0,
-                    VK_ESCAPE => break false,
-                    VK_DOWN => 1,
-                    VK_UP => -1,
-                    VK_NEXT => 10,
-                    VK_PRIOR => -10,
-                    _ => 0,
-                };
-                if step != 0 {
-                    if rows > 0 {
-                        ui.list.select((current + step).clamp(0, rows as isize - 1) as usize, ListEvent::Toggle);
-                    }
-                    continue;
-                }
-            }
-            TranslateMessage(&msg);
-            DispatchMessageW(&msg);
+        let done = || {
             if STATE.with(|state| state.borrow_mut().as_mut().is_some_and(|state| std::mem::take(&mut state.changed))) {
                 refill(ui, &window_text(ui.edit));
             }
+            STATE.with(|state| state.borrow().as_ref().and_then(|state| state.done))
         };
+        let accepted = crate::modal::message_loop(false, done, |msg| {
+            if msg.message != WM_KEYDOWN {
+                return Flow::Dispatch;
+            }
+            let rows = STATE.with(|state| state.borrow().as_ref().map_or(0, |state| state.shown.len()));
+            let step = match msg.wParam as u16 {
+                VK_RETURN => return Flow::Exit(rows > 0),
+                VK_ESCAPE => return Flow::Exit(false),
+                VK_DOWN => 1,
+                VK_UP => -1,
+                VK_NEXT => 10,
+                VK_PRIOR => -10,
+                _ => return Flow::Dispatch,
+            };
+            if rows > 0 {
+                let current = ui.list.selected().unwrap_or(0) as isize;
+                ui.list.select((current + step).clamp(0, rows as isize - 1) as usize, ListEvent::Toggle);
+            }
+            Flow::Skip
+        });
         let selected = ui.list.selected();
         let state = STATE.with(|state| state.borrow_mut().take());
         EnableWindow(owner, 1);

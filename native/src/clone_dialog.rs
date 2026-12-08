@@ -11,6 +11,7 @@ use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetFocus, SetFocus, VK_ESCAPE, VK_RETURN, VK_TAB};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
+use crate::modal::Flow;
 use crate::dialogs::{pick_folder, wide};
 use crate::find::window_text;
 use crate::git::repo_name;
@@ -189,6 +190,22 @@ unsafe extern "system" fn clone_proc(hwnd: HWND, message: u32, wparam: WPARAM, l
 }
 
 /// Mostra il dialogo; URL e cartella di destinazione se l'utente clona.
+/// "Sfoglia…": la cartella scelta diventa la destinazione, col nome del repository in fondo.
+fn browse(hwnd: HWND, url: HWND, dir: HWND) {
+    let Some(folder) = pick_folder(hwnd) else { return };
+    let name = repo_name(&window_text(url));
+    let target = name.map_or_else(|| folder.clone(), |name| folder.join(name));
+    let text = wide(&target.display().to_string());
+    // SAFETY: campo di testo del dialogo, valido finché il dialogo è aperto.
+    unsafe { SetWindowTextW(dir, text.as_ptr()) };
+    STATE.with(|state| {
+        if let Some(state) = state.borrow_mut().as_mut() {
+            state.touched = true;
+            state.parent = folder;
+        }
+    });
+}
+
 pub fn ask(owner: HWND, palette: &Palette, font: HFONT, parent: PathBuf) -> Option<(String, PathBuf)> {
     let class_name = wide(CLASS_NAME);
     // SAFETY: finestra modale creata, usata e distrutta qui; il proprietario è disabilitato per tutta la durata.
@@ -219,46 +236,28 @@ pub fn ask(owner: HWND, palette: &Palette, font: HFONT, parent: PathBuf) -> Opti
         EnableWindow(owner, 0);
         ShowWindow(hwnd, SW_SHOW);
         SetFocus(url);
-        let mut msg: MSG = std::mem::zeroed();
-        let accepted = loop {
+        let done = || {
             if STATE.with(|state| state.borrow_mut().as_mut().is_some_and(|state| std::mem::take(&mut state.browse))) {
-                if let Some(folder) = pick_folder(hwnd) {
-                    let name = repo_name(&window_text(url));
-                    let target = name.map_or_else(|| folder.clone(), |name| folder.join(name));
-                    let text = wide(&target.display().to_string());
-                    SetWindowTextW(dir, text.as_ptr());
-                    STATE.with(|state| {
-                        if let Some(state) = state.borrow_mut().as_mut() {
-                            state.touched = true;
-                            state.parent = folder;
-                        }
-                    });
-                }
+                browse(hwnd, url, dir);
             }
-            if let Some(done) = STATE.with(|state| state.borrow().as_ref().and_then(|state| state.done)) {
-                break done;
-            }
-            if GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) <= 0 {
-                // WM_QUIT arrivato durante il dialogo: va rimesso in coda per il ciclo principale.
-                PostQuitMessage(0);
-                break false;
-            }
-            if msg.message == WM_KEYDOWN {
-                match msg.wParam as u16 {
-                    VK_RETURN if valid(&window_text(url), &window_text(dir)) => break true,
-                    VK_RETURN => continue,
-                    VK_ESCAPE => break false,
-                    VK_TAB => {
-                        SetFocus(if GetFocus() == url { dir } else { url });
-                        InvalidateRect(hwnd, std::ptr::null(), 0);
-                        continue;
-                    }
-                    _ => {}
-                }
-            }
-            TranslateMessage(&msg);
-            DispatchMessageW(&msg);
+            STATE.with(|state| state.borrow().as_ref().and_then(|state| state.done))
         };
+        let accepted = crate::modal::message_loop(false, done, |msg| {
+            if msg.message != WM_KEYDOWN {
+                return Flow::Dispatch;
+            }
+            match msg.wParam as u16 {
+                VK_RETURN if valid(&window_text(url), &window_text(dir)) => Flow::Exit(true),
+                VK_RETURN => Flow::Skip,
+                VK_ESCAPE => Flow::Exit(false),
+                VK_TAB => {
+                    SetFocus(if GetFocus() == url { dir } else { url });
+                    InvalidateRect(hwnd, std::ptr::null(), 0);
+                    Flow::Skip
+                }
+                _ => Flow::Dispatch,
+            }
+        });
         let (url_text, dir_text) = (window_text(url).trim().to_string(), window_text(dir).trim().to_string());
         let state = STATE.with(|state| state.borrow_mut().take());
         EnableWindow(owner, 1);

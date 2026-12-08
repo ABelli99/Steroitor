@@ -11,6 +11,7 @@ use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetFocus, GetKeyState, SetFocus, VK_ESCAPE, VK_RETURN, VK_SHIFT, VK_TAB};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
+use crate::modal::Flow;
 use crate::dialogs::wide;
 use crate::find::window_text;
 use crate::paint::{fill, frame, text, text_width};
@@ -430,40 +431,31 @@ pub fn edit(owner: HWND, palette: &Palette, font: HFONT, current: &Settings, she
         ShowWindow(hwnd, SW_SHOW);
         SetFocus(edits[0]);
         SendMessageW(edits[0], 0x00B1, 0, -1);
-        let mut msg: MSG = std::mem::zeroed();
-        loop {
-            if PAGE.with(|page| page.borrow().as_ref().is_some_and(|page| page.done)) {
-                break;
-            }
-            if GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) <= 0 {
-                // WM_QUIT arrivato durante il dialogo: va rimesso in coda per il ciclo principale.
-                PostQuitMessage(0);
-                break;
-            }
+        let done = || PAGE.with(|page| page.borrow().as_ref().is_some_and(|page| page.done)).then_some(());
+        crate::modal::message_loop((), done, |msg| {
             let ours = msg.hwnd == hwnd || IsChild(hwnd, msg.hwnd) != 0;
             if !ours && matches!(msg.message, WM_KEYDOWN | WM_KEYUP | WM_CHAR) {
                 // Tasti diretti all'editor sotto la pagina (dopo un clic sulla cornice): tornano alla pagina.
                 SetFocus(edits[0]);
-                continue;
+                return Flow::Skip;
             }
-            if msg.message == WM_KEYDOWN {
-                match msg.wParam as u16 {
-                    VK_ESCAPE => break,
-                    VK_RETURN => continue,
-                    VK_TAB if edits.contains(&GetFocus()) => {
-                        let backwards = GetKeyState(VK_SHIFT as i32) < 0;
-                        let position = edits.iter().position(|&edit| edit == GetFocus()).unwrap_or(0);
-                        let next = edits[(position + if backwards { 3 } else { 1 }) % 4];
-                        SetFocus(next);
-                        SendMessageW(next, 0x00B1, 0, -1);
-                        continue;
-                    }
-                    _ => {}
+            if msg.message != WM_KEYDOWN {
+                return Flow::Dispatch;
+            }
+            match msg.wParam as u16 {
+                VK_ESCAPE => Flow::Exit(()),
+                VK_RETURN => Flow::Skip,
+                VK_TAB if edits.contains(&GetFocus()) => {
+                    let backwards = GetKeyState(VK_SHIFT as i32) < 0;
+                    let position = edits.iter().position(|&edit| edit == GetFocus()).unwrap_or(0);
+                    let next = edits[(position + if backwards { 3 } else { 1 }) % 4];
+                    SetFocus(next);
+                    SendMessageW(next, 0x00B1, 0, -1);
+                    Flow::Skip
                 }
+                _ => Flow::Dispatch,
             }
-            TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-        }
+        });
         let page = PAGE.with(|page| page.borrow_mut().take());
         let raw: Vec<String> = edits.iter().map(|&edit| window_text(edit)).collect();
         KillTimer(hwnd, FOLLOW_TIMER);

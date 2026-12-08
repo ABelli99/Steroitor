@@ -20,7 +20,7 @@ pub fn message_box(owner: HWND, text: &str, flags: MESSAGEBOX_STYLE) -> MESSAGEB
     let text = wide(text);
     let title = wide("Steroitor");
     // SAFETY: stringhe terminate da zero che vivono per tutta la chiamata.
-    unsafe { MessageBoxW(owner, text.as_ptr(), title.as_ptr(), flags) }
+    crate::modal::run(|| unsafe { MessageBoxW(owner, text.as_ptr(), title.as_ptr(), flags) })
 }
 
 fn file_dialog(owner: HWND, suggested: &str, save: bool) -> Option<Vec<u16>> {
@@ -30,7 +30,7 @@ fn file_dialog(owner: HWND, suggested: &str, save: bool) -> Option<Vec<u16>> {
     }
     let filter: Vec<u16> = "Tutti i file (*.*)\0*.*\0\0".encode_utf16().collect();
     // SAFETY: buffer e filtro vivono per tutta la chiamata; nMaxFile ne riporta la lunghezza.
-    let accepted = unsafe {
+    let accepted = crate::modal::run(|| unsafe {
         let mut dialog: OPENFILENAMEW = std::mem::zeroed();
         dialog.lStructSize = std::mem::size_of::<OPENFILENAMEW>() as u32;
         dialog.hwndOwner = owner;
@@ -44,7 +44,7 @@ fn file_dialog(owner: HWND, suggested: &str, save: bool) -> Option<Vec<u16>> {
             dialog.Flags = OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_ALLOWMULTISELECT | OFN_NOCHANGEDIR;
             GetOpenFileNameW(&mut dialog) != 0
         }
-    };
+    });
     accepted.then_some(buffer)
 }
 
@@ -85,6 +85,10 @@ unsafe fn method<T>(object: *mut c_void, index: usize) -> T {
 
 /// Il dialogo "scegli cartella" moderno di Windows (IFileOpenDialog con FOS_PICKFOLDERS).
 pub fn pick_folder(owner: HWND) -> Option<PathBuf> {
+    crate::modal::run(|| show_folder_dialog(owner))
+}
+
+fn show_folder_dialog(owner: HWND) -> Option<PathBuf> {
     // SAFETY: chiamate COM secondo l'ABI di IFileOpenDialog/IShellItem; ogni riferimento ottenuto viene rilasciato.
     unsafe {
         CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32);

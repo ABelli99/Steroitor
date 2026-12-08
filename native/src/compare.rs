@@ -491,16 +491,15 @@ impl Compare {
                 return;
             }
         }
-        let state = self.state.borrow();
-        let Some(merge) = state.merge.as_ref() else { return };
-        let written = encode(&self.panes[1].text(), &merge.encoding, merge.bom).and_then(|bytes| std::fs::write(&merge.path, bytes).map_err(|error| error.to_string()));
+        // Copiati fuori dallo stato: il message box d'errore gira un ciclo di messaggi che può rientrare qui.
+        let Some((root, path, encoding, bom)) = self.state.borrow().merge.as_ref().map(|merge| (self.state.borrow().root.clone(), merge.path.clone(), merge.encoding.clone(), merge.bom)) else { return };
+        let written = encode(&self.panes[1].text(), &encoding, bom).and_then(|bytes| steroitor_core::fs::write_atomic(&path, &bytes).map_err(|error| error.to_string()));
         if let Err(error) = written {
             message_box(self.hwnd, &format!("Salvataggio non riuscito:\n{error}"), MB_ICONERROR);
             return;
         }
-        let path = merge.path.to_string_lossy().into_owned();
-        self.worker.run(&state.root, move |git, root| git.stage(root, &[path]));
-        drop(state);
+        let path = path.to_string_lossy().into_owned();
+        self.worker.run(&root, move |git, root| git.stage(root, &[path]));
         self.hide();
     }
 

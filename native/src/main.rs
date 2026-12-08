@@ -16,6 +16,7 @@ mod lang;
 mod list;
 mod menu;
 mod minimap;
+mod modal;
 mod paint;
 mod panel;
 mod plugins;

@@ -11,15 +11,11 @@ fn settings_file() -> Option<PathBuf> {
     Some(data_dir()?.join("preferences").join("settings.json"))
 }
 
-/// Scrive in un file temporaneo e lo rinomina: un'interruzione non lascia il file a metà.
 pub fn write_atomic(file: &std::path::Path, text: &str) {
     if let Some(dir) = file.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    let temporary = file.with_extension("json.tmp");
-    if std::fs::write(&temporary, text).is_ok() {
-        let _ = std::fs::rename(temporary, file);
-    }
+    let _ = steroitor_core::fs::write_atomic(file, text.as_bytes());
 }
 
 /// Un progetto della finestra: cartella, file aperti e tab attiva.

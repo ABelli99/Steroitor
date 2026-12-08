@@ -10,6 +10,7 @@ use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetKeyState, SetFocus, VK_CONTROL, VK_ESCAPE, VK_RETURN};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
+use crate::modal::Flow;
 use crate::dialogs::wide;
 use crate::find::window_text;
 use crate::paint::{fill, frame, text};
@@ -143,26 +144,17 @@ fn ask(owner: HWND, palette: &Palette, font: HFONT, title: &str, label: &str, in
         EnableWindow(owner, 0);
         ShowWindow(hwnd, SW_SHOW);
         SetFocus(edit);
-        let mut accepted = false;
-        let mut msg: MSG = std::mem::zeroed();
-        loop {
-            if GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) <= 0 {
-                // WM_QUIT arrivato durante il dialogo: va rimesso in coda per il ciclo principale.
-                PostQuitMessage(0);
-                break;
-            }
+        let accepted = crate::modal::message_loop(false, || None, |msg| {
             if msg.hwnd == hwnd && msg.message == WM_APP {
-                break;
+                return Flow::Exit(false);
             }
             let key = msg.wParam as u16;
             let confirms = key == VK_RETURN && (!multiline || GetKeyState(VK_CONTROL as i32) < 0);
             if msg.message == WM_KEYDOWN && (confirms || key == VK_ESCAPE) {
-                accepted = confirms;
-                break;
+                return Flow::Exit(confirms);
             }
-            TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-        }
+            Flow::Dispatch
+        });
         let value = window_text(edit).trim().to_string();
         EnableWindow(owner, 1);
         crate::dialogs::forget_font(hwnd);

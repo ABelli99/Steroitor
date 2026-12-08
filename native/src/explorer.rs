@@ -199,9 +199,6 @@ impl Explorer {
         for (item, path) in &existing {
             if !entries.iter().any(|entry| Path::new(&entry.path) == path) {
                 send(self.hwnd(), TVM_DELETEITEM, 0, *item as isize);
-                if let Some(node) = self.nodes.borrow_mut().iter_mut().find(|node| node.item == *item) {
-                    node.item = 0;
-                }
             }
         }
         let mut previous = TVI_FIRST;
@@ -277,6 +274,16 @@ impl Explorer {
                 // come nella 1.x l'albero resta fermo (si ripristina in TVN_ITEMEXPANDED).
                 if view.action & TVE_EXPAND != 0 {
                     self.top_before_expand.set(send(self.hwnd(), TVM_GETNEXTITEM, TVGN_FIRSTVISIBLE as usize, 0) as HTREEITEM);
+                }
+                (0, None)
+            }
+            // TVM_DELETEITEM toglie anche tutti i figli: ogni voce cancellata deve perdere il suo handle, o lo si riuserebbe.
+            TVN_DELETEITEMW => {
+                // SAFETY: per questa notifica lParam punta a NMTREEVIEWW.
+                let view = unsafe { &*(lparam as *const NMTREEVIEWW) };
+                if let Some(node) = self.nodes.borrow_mut().get_mut(view.itemOld.lParam as usize) {
+                    node.item = 0;
+                    node.loaded = false;
                 }
                 (0, None)
             }
