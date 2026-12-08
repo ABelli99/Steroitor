@@ -117,7 +117,10 @@ pub fn declarations(text: &str) -> Vec<(Range<usize>, u8)> {
     scan(text).1
 }
 
-fn scan(text: &str) -> (Vec<(Range<usize>, Role)>, Vec<(Range<usize>, u8)>) {
+/// Tratti con un ruolo (nomi da evidenziare) e tratti con uno stile, in byte.
+type Spans = (Vec<(Range<usize>, Role)>, Vec<(Range<usize>, u8)>);
+
+fn scan(text: &str) -> Spans {
     let bytes = text.as_bytes();
     if bytes.len() > MAX_LENGTH {
         return (Vec::new(), Vec::new());

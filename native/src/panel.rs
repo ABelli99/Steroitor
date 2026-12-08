@@ -1266,6 +1266,26 @@ impl Panel {
     }
 }
 
+
+/// Il campo multiriga di Windows non mostra il testo di aiuto (EM_SETCUEBANNER vale solo su una riga):
+/// lo scrive questo subclass quando il messaggio è vuoto, come il placeholder della textarea della 1.x.
+unsafe extern "system" fn message_proc(hwnd: HWND, message: u32, wparam: usize, lparam: isize, _id: usize, muted: usize) -> isize {
+    let result = DefSubclassProc(hwnd, message, wparam, lparam);
+    if message == WM_PAINT && GetWindowTextLengthW(hwnd) == 0 {
+        let dc = GetDC(hwnd);
+        let previous = SelectObject(dc, SendMessageW(hwnd, WM_GETFONT, 0, 0) as HGDIOBJ);
+        SetBkMode(dc, TRANSPARENT as i32);
+        let mut area = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+        SendMessageW(hwnd, windows_sys::Win32::UI::Controls::EM_GETRECT, 0, &mut area as *mut RECT as isize);
+        let mut cue: Vec<u16> = "Messaggio di commit (Ctrl+Invio per committare)".encode_utf16().collect();
+        SetTextColor(dc, muted as u32);
+        DrawTextW(dc, cue.as_mut_ptr(), cue.len() as i32, &mut area, DT_LEFT | DT_TOP | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+        SelectObject(dc, previous);
+        ReleaseDC(hwnd, dc);
+    }
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1307,23 +1327,4 @@ mod tests {
         assert_eq!(names, ["*", "Locali", "0/feature/", "1/a", "1/b", "0/main", "Remoti", "0/origin/", "1/main"]);
         assert_eq!(branch_rows(&branches, &collapsed).len(), 6);
     }
-}
-
-/// Il campo multiriga di Windows non mostra il testo di aiuto (EM_SETCUEBANNER vale solo su una riga):
-/// lo scrive questo subclass quando il messaggio è vuoto, come il placeholder della textarea della 1.x.
-unsafe extern "system" fn message_proc(hwnd: HWND, message: u32, wparam: usize, lparam: isize, _id: usize, muted: usize) -> isize {
-    let result = DefSubclassProc(hwnd, message, wparam, lparam);
-    if message == WM_PAINT && GetWindowTextLengthW(hwnd) == 0 {
-        let dc = GetDC(hwnd);
-        let previous = SelectObject(dc, SendMessageW(hwnd, WM_GETFONT, 0, 0) as HGDIOBJ);
-        SetBkMode(dc, TRANSPARENT as i32);
-        let mut area = RECT { left: 0, top: 0, right: 0, bottom: 0 };
-        SendMessageW(hwnd, windows_sys::Win32::UI::Controls::EM_GETRECT, 0, &mut area as *mut RECT as isize);
-        let mut cue: Vec<u16> = "Messaggio di commit (Ctrl+Invio per committare)".encode_utf16().collect();
-        SetTextColor(dc, muted as u32);
-        DrawTextW(dc, cue.as_mut_ptr(), cue.len() as i32, &mut area, DT_LEFT | DT_TOP | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
-        SelectObject(dc, previous);
-        ReleaseDC(hwnd, dc);
-    }
-    result
 }

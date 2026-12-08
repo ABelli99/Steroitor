@@ -15,8 +15,21 @@ pub fn project_root(file: &Path, markers: &[&str]) -> PathBuf {
     start.ancestors().find(|dir| markers.iter().any(|marker| dir.join(marker).exists())).unwrap_or(start).to_path_buf()
 }
 
-pub fn java_root(file: &Path) -> PathBuf {
+/// Il modulo del file: la cartella più vicina con pom.xml, build.gradle o .project.
+pub fn java_module(file: &Path) -> PathBuf {
     project_root(file, &JAVA_MARKERS)
+}
+
+/// La build intera, così il server vede tutti i moduli: il pom.xml più in alto della catena di moduli Maven, altrimenti
+/// la cartella con settings.gradle.
+pub fn java_root(file: &Path) -> PathBuf {
+    let module = java_module(file);
+    if module.join("pom.xml").is_file() {
+        return module.ancestors().take_while(|dir| dir.join("pom.xml").is_file()).last().unwrap_or(&module).to_path_buf();
+    }
+    let start = file.parent().unwrap_or(file);
+    let settings = start.ancestors().find(|dir| ["settings.gradle", "settings.gradle.kts"].iter().any(|name| dir.join(name).is_file()));
+    settings.map_or(module, Path::to_path_buf)
 }
 
 pub fn script_root(file: &Path) -> PathBuf {
@@ -58,19 +71,18 @@ fn server_java(extension: Option<&Path>) -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("java.exe"))
 }
 
+/// Lo spazio globale di un'estensione in VS Code, VS Code Insiders e Cursor, dove scaricano i loro server.
+fn vscode_global_storage(extension: &str) -> Vec<PathBuf> {
+    let Some(appdata) = std::env::var_os("APPDATA").map(PathBuf::from) else { return Vec::new() };
+    ["Code", "Code - Insiders", "Cursor"].iter().map(|editor| appdata.join(editor).join("User/globalStorage").join(extension)).collect()
+}
+
 fn in_path(file: &str) -> Option<PathBuf> {
     std::env::split_paths(&std::env::var_os("PATH")?).map(|dir| dir.join(file)).find(|path| path.is_file())
 }
 
 pub fn dart_root(file: &Path) -> PathBuf {
     project_root(file, &["pubspec.yaml"])
-}
-
-/// La build Gradle intera (settings.gradle), così kotlin-language-server vede tutti i moduli.
-pub fn gradle_root(file: &Path) -> PathBuf {
-    let start = file.parent().unwrap_or(file);
-    let settings = start.ancestors().find(|dir| ["settings.gradle", "settings.gradle.kts"].iter().any(|name| dir.join(name).is_file()));
-    settings.map_or_else(|| java_root(file), Path::to_path_buf)
 }
 
 /// dart.exe: prima quello di Flutter (conosce i pacchetti di Flutter), poi un Dart SDK.
@@ -97,7 +109,7 @@ pub fn dart(root: &Path) -> Result<Command, String> {
 pub fn locate_kotlin() -> Option<PathBuf> {
     let explicit = std::env::var_os("KOTLIN_LANGUAGE_SERVER").map(PathBuf::from).map(|path| if path.is_file() { path.parent().and_then(Path::parent).map(Path::to_path_buf).unwrap_or(path) } else { path });
     let path = in_path("kotlin-language-server.bat").or_else(|| in_path("kotlin-language-server")).and_then(|script| Some(script.parent()?.parent()?.to_path_buf()));
-    let vscode = std::env::var_os("APPDATA").into_iter().flat_map(|dir| ["Code", "Code - Insiders", "Cursor"].map(|editor| PathBuf::from(&dir).join(editor).join("User/globalStorage/fwcd.kotlin/langServerInstall/server")));
+    let vscode = vscode_global_storage("fwcd.kotlin").into_iter().map(|storage| storage.join("langServerInstall/server"));
     explicit.into_iter().chain(path).chain(vscode).find(|home| home.join("bin").join("kotlin-language-server.bat").is_file() && home.join("lib").is_dir())
 }
 
@@ -109,22 +121,29 @@ pub fn kotlin(root: &Path) -> Result<Command, String> {
     Ok(command)
 }
 
-/// Il plugin Vue per tsserver e la cartella da cui tsserver lo carica: dal progetto, da npm globale (anche dentro
-/// `@vue/language-server`) o dall'estensione Vue di VS Code, che lo dichiara nel suo package.json.
+const VUE_PLUGIN: &str = "@vue/typescript-plugin";
+
+fn has_package(dir: &Path, name: &str) -> bool {
+    dir.join("node_modules").join(name).join("package.json").is_file()
+}
+
+/// Il plugin Vue per tsserver e la cartella da cui tsserver lo carica: da npm globale (anche dentro
+/// `@vue/language-server`), dall'estensione Vue di VS Code, che lo dichiara nel suo package.json, e solo per ultimo dal
+/// progetto, come tsserver.
 fn locate_vue_plugin(root: &Path) -> Option<(String, PathBuf)> {
-    const PLUGIN: &str = "@vue/typescript-plugin";
-    let has = |dir: &Path, name: &str| dir.join("node_modules").join(name).join("package.json").is_file();
     let global = std::env::var_os("APPDATA").map(|dir| PathBuf::from(dir).join("npm"));
-    let mut probes: Vec<PathBuf> = root.ancestors().map(Path::to_path_buf).collect();
-    probes.extend(global.iter().flat_map(|npm| [npm.clone(), npm.join("node_modules/@vue/language-server")]));
-    if let Some((name, probe)) = probes.into_iter().find(|dir| has(dir, PLUGIN)).map(|dir| (PLUGIN.to_string(), dir)) {
-        return Some((name, probe));
-    }
+    let installed = global.into_iter().flat_map(|npm| [npm.clone(), npm.join("node_modules/@vue/language-server")]).find(|dir| has_package(dir, VUE_PLUGIN));
+    let project = || root.ancestors().find(|dir| has_package(dir, VUE_PLUGIN)).map(Path::to_path_buf);
+    let plugin = |dir: PathBuf| (VUE_PLUGIN.to_string(), dir);
+    installed.map(plugin).or_else(vscode_vue_plugin).or_else(|| project().map(plugin))
+}
+
+fn vscode_vue_plugin() -> Option<(String, PathBuf)> {
     let home = home()?;
     let extension = VSCODE_EXTENSION_DIRS.iter().filter_map(|dir| first_match(&home.join(dir), |name| name.starts_with("vue.volar-"))).max()?;
     let manifest: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(extension.join("package.json")).ok()?).ok()?;
     let name = manifest["contributes"]["typescriptServerPlugins"][0]["name"].as_str()?.to_string();
-    has(&extension, &name).then_some((name, extension))
+    has_package(&extension, &name).then_some((name, extension))
 }
 
 /// tsserver con il plugin Vue: i file .vue (script, template e stili) entrano nel progetto TypeScript.
@@ -148,8 +167,7 @@ pub fn jdtls(root: &Path, data_dir: &Path) -> Result<Command, String> {
     let lombok = std::env::var_os("LOMBOK_JAR").map(PathBuf::from).or_else(|| extension.as_ref().and_then(|dir| first_match(&dir.join("lombok"), |name| name.starts_with("lombok") && name.ends_with(".jar"))));
 
     let base = data_dir.join("jdtls");
-    let key = root.to_string_lossy().to_lowercase();
-    let fingerprint = key.bytes().fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3));
+    let fingerprint = super::protocol::hash(&super::key(root));
     let workspace = base.join("workspaces").join(format!("{fingerprint:016x}"));
     std::fs::create_dir_all(&workspace).map_err(|error| error.to_string())?;
     let mut command = Command::new(java);
@@ -187,7 +205,7 @@ pub fn jdtls(root: &Path, data_dir: &Path) -> Result<Command, String> {
 fn locate_clangd() -> Option<PathBuf> {
     let env = |name: &str| std::env::var_os(name).map(PathBuf::from);
     let explicit = env("CLANGD_PATH").map(|path| if path.is_dir() { path.join("clangd.exe") } else { path });
-    let path = std::env::var_os("PATH").into_iter().flat_map(|paths| std::env::split_paths(&paths).collect::<Vec<_>>()).map(|dir| dir.join("clangd.exe"));
+    let path = in_path("clangd.exe");
     let program_files: Vec<PathBuf> = ["ProgramFiles", "ProgramFiles(x86)"].into_iter().filter_map(env).collect();
     let llvm = program_files.iter().map(|dir| dir.join("LLVM").join("bin").join("clangd.exe"));
     let visual_studio = program_files.iter().flat_map(|dir| {
@@ -195,7 +213,8 @@ fn locate_clangd() -> Option<PathBuf> {
         let editions = std::fs::read_dir(&root).into_iter().flatten().flatten().flat_map(|year| std::fs::read_dir(year.path()).into_iter().flatten().flatten().map(|edition| edition.path()));
         editions.flat_map(|edition| [edition.join("VC/Tools/Llvm/x64/bin/clangd.exe"), edition.join("VC/Tools/Llvm/bin/clangd.exe")]).collect::<Vec<_>>()
     });
-    let vscode = env("APPDATA").into_iter().flat_map(|dir| ["Code", "Code - Insiders", "Cursor"].map(|editor| dir.join(editor).join("User/globalStorage/llvm-vs-code-extensions.vscode-clangd/install"))).filter_map(|install| {
+    let vscode = vscode_global_storage("llvm-vs-code-extensions.vscode-clangd").into_iter().filter_map(|storage| {
+        let install = storage.join("install");
         let version = first_match(&install, |_| true)?;
         Some(first_match(&version, |name| name.starts_with("clangd"))?.join("bin").join("clangd.exe"))
     });
@@ -211,15 +230,16 @@ pub fn clangd(root: &Path) -> Result<Command, String> {
     Ok(command)
 }
 
-/// tsserver.js: quello del progetto (node_modules), poi quello installato con `npm i -g typescript`, poi quello di VS Code.
+/// tsserver.js: quello installato con `npm i -g typescript`, poi quello di VS Code, solo per ultimo quello del progetto:
+/// node_modules di un repository appena clonato può contenere codice qualsiasi.
 fn locate_tsserver(root: &Path) -> Option<PathBuf> {
-    let project = root.ancestors().map(|dir| dir.join(TSSERVER));
     let global = std::env::var_os("APPDATA").map(|dir| PathBuf::from(dir).join("npm").join(TSSERVER));
     let vscode = ["ProgramFiles", "LOCALAPPDATA"].into_iter().filter_map(std::env::var_os).flat_map(|dir| {
         let dir = PathBuf::from(dir);
         [dir.join("Microsoft VS Code"), dir.join("Programs").join("Microsoft VS Code")]
     });
-    project.chain(global).chain(vscode.map(|dir| dir.join("resources").join("app").join("extensions").join(TSSERVER))).find(|path| path.is_file())
+    let project = root.ancestors().map(|dir| dir.join(TSSERVER));
+    global.into_iter().chain(vscode.map(|dir| dir.join("resources").join("app").join("extensions").join(TSSERVER))).chain(project).find(|path| path.is_file())
 }
 
 pub fn tsserver(root: &Path) -> Result<Command, String> {
@@ -245,6 +265,25 @@ mod tests {
         assert_eq!(c_root(&source.join("main.c")), dir.join("app"));
         std::fs::write(dir.join("compile_flags.txt"), "").unwrap();
         assert_eq!(c_root(&source.join("main.c")), dir);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn one_java_server_for_all_the_modules_of_a_build() {
+        let dir = std::env::temp_dir().join(format!("steroitor-modules-{}", std::process::id()));
+        let maven = dir.join("maven");
+        let module = maven.join("core").join("src");
+        std::fs::create_dir_all(&module).unwrap();
+        std::fs::write(maven.join("pom.xml"), "").unwrap();
+        std::fs::write(maven.join("core").join("pom.xml"), "").unwrap();
+        assert_eq!(java_root(&module.join("A.java")), maven);
+        assert_eq!(java_module(&module.join("A.java")), maven.join("core"));
+        let gradle = dir.join("gradle");
+        let source = gradle.join("app").join("src");
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::write(gradle.join("settings.gradle.kts"), "").unwrap();
+        std::fs::write(gradle.join("app").join("build.gradle.kts"), "").unwrap();
+        assert_eq!(java_root(&source.join("B.java")), gradle);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

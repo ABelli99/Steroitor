@@ -3,16 +3,19 @@
 //! copybook), tipi dalle PIC (VALUE, aritmetica, MOVE, SET … TO TRUE). Indentazione per aree A e B: dopo Invio,
 //! con Tab e riallineando END-IF, ELSE, WHEN… mentre si scrivono. Formato fisso, salvo `>>SOURCE FORMAT FREE`,
 //! `$SET SOURCEFORMAT"FREE"` o una DIVISION scritta prima della colonna 8.
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use super::protocol::Diagnostic;
+use super::{from_disk, DiskCache};
 use crate::lang::{COBOL_CONSTANTS, COBOL_KEYWORDS};
 
 const INDICATOR: usize = 6;
 const AREA_A: usize = 7;
 const AREA_B: usize = 11;
 const CODE_END: usize = 72;
+const ID_END: usize = 80;
 const TAB_STOP: usize = 8;
 const COBOL_TAB: usize = 4;
 const DIVISIONS: [&str; 4] = ["IDENTIFICATION", "ENVIRONMENT", "DATA", "PROCEDURE"];
@@ -255,6 +258,7 @@ fn report(list: &mut Vec<Diagnostic>, token: &Token, error: bool, message: Strin
 
 /// Indicatore in colonna 7 e parole tagliate dalla colonna 72, solo nel formato fisso.
 fn column_problems(lines: &[Chars], list: &mut Vec<Diagnostic>) {
+    let id_area = lines.iter().any(starts_identification_area);
     for (line, chars) in lines.iter().enumerate() {
         if let Some(&(ch, column)) = chars.get(INDICATOR) {
             if !matches!(ch, ' ' | '*' | '/' | '-' | '$' | 'D' | 'd') {
@@ -262,12 +266,24 @@ fn column_problems(lines: &[Chars], list: &mut Vec<Diagnostic>) {
                 list.push(Diagnostic { start: (line, column), end: (line, column + ch.len_utf16()), message, error: true });
             }
         }
-        if chars.len() > CODE_END && !chars[CODE_END - 1].0.is_whitespace() && !chars[CODE_END].0.is_whitespace() {
+        if crosses_column_72(chars, id_area) {
             let end = chars[CODE_END..].iter().position(|(ch, _)| ch.is_whitespace()).map_or(chars.len(), |offset| CODE_END + offset);
             let message = "La parola supera la colonna 72: dalla 73 il testo è ignorato".to_string();
             list.push(Diagnostic { start: (line, chars[CODE_END - 1].1), end: (line, utf16_at(chars, end)), message, error: false });
         }
     }
+}
+
+/// Testo dalla colonna 73 staccato dal codice: il file usa l'area di identificazione (73-80).
+fn starts_identification_area(chars: &Chars) -> bool {
+    chars.len() > CODE_END && chars[CODE_END - 1].0.is_whitespace() && !chars[CODE_END].0.is_whitespace()
+}
+
+/// Una parola attaccata tra la colonna 72 e la 73. Se il file usa l'area di identificazione, una riga che finisce
+/// entro la colonna 80 ha il codice fino alla 72 e l'identificazione subito dopo.
+fn crosses_column_72(chars: &Chars, id_area: bool) -> bool {
+    let joined = chars.len() > CODE_END && !chars[CODE_END - 1].0.is_whitespace() && !chars[CODE_END].0.is_whitespace();
+    joined && !(id_area && chars.len() <= ID_END)
 }
 
 /// Divisione di ogni token (indice in DIVISIONS); None prima della prima DIVISION, come in un copybook.
@@ -292,14 +308,26 @@ fn divisions(tokens: &[Token], list: &mut Vec<Diagnostic>) -> Vec<Option<usize>>
 }
 
 /// Il file del copybook `name`: nella cartella del sorgente o in una sua sottocartella dei copybook, poi lo stesso
-/// accanto alla cartella superiore; con o senza estensione.
+/// accanto alla cartella superiore; con o senza estensione. Fino a 60 percorsi provati: la risposta resta in cache
+/// finché i file non cambiano (`forget`).
 fn find_copybook(dir: &Path, name: &str) -> Option<PathBuf> {
     let name = name.trim_matches(|ch| ch == '"' || ch == '\'');
-    [Some(dir), dir.parent()]
-        .into_iter()
-        .flatten()
-        .flat_map(|base| COPY_DIRS.iter().flat_map(move |sub| COPY_EXTENSIONS.iter().map(move |extension| base.join(sub).join(format!("{name}{extension}")))))
-        .find(|path| path.is_file())
+    let found = from_disk(&COPYBOOKS, &dir.join(name), || {
+        [Some(dir), dir.parent()]
+            .into_iter()
+            .flatten()
+            .flat_map(|base| COPY_DIRS.iter().flat_map(move |sub| COPY_EXTENSIONS.iter().map(move |extension| base.join(sub).join(format!("{name}{extension}")))))
+            .find(|path| path.is_file())
+    });
+    (*found).clone()
+}
+
+thread_local! {
+    static COPYBOOKS: DiskCache<Option<PathBuf>> = RefCell::default();
+}
+
+pub fn forget() {
+    COPYBOOKS.with_borrow_mut(HashMap::clear);
 }
 
 /// Token dei copybook richiamati da `tokens` (COPY, EXEC SQL INCLUDE, -INC, ++INCLUDE), anche annidati.
@@ -670,6 +698,8 @@ pub fn check(text: &str, dir: Option<&Path>) -> Vec<Diagnostic> {
     let in_procedure = |index: usize| division[index] == Some(PROCEDURE);
     let sentence_start = |index: usize| index == 0 || is(index - 1, TokenKind::Period);
     let is_name = |index: usize| is(index, TokenKind::Word) && !reserved.contains(&tokens[index].text);
+    // Dopo COPY c'è il nome del copybook; dopo OF e IN un qualificatore, che può venire da un copybook di sistema.
+    let names_a_copybook_or_qualifier = |index: usize| index > 0 && matches!(tokens[index - 1].text.as_str(), "COPY" | "INCLUDE" | "-INC" | "OF" | "IN");
 
     for (index, token) in tokens.iter().enumerate() {
         if token.kind == TokenKind::Unclosed && division[index] != Some(0) {
@@ -758,7 +788,7 @@ pub fn check(text: &str, dir: Option<&Path>) -> Vec<Diagnostic> {
                 }
             }
             _ if reserved.contains(word) => scopes.word(index, word, &mut list),
-            _ if complete && !declared.contains(word) => report(&mut list, token, false, format!("{word} non è dichiarato")),
+            _ if complete && !declared.contains(word) && !names_a_copybook_or_qualifier(index) => report(&mut list, token, false, format!("{word} non è dichiarato")),
             _ => {}
         }
         index += 1;
@@ -1065,6 +1095,24 @@ mod tests {
         assert!(found.iter().any(|message| message == "2:7 MOVE è nell'area A: le istruzioni vanno dalla colonna 12"), "{found:?}");
         assert!(found.iter().any(|message| message.starts_with("4:6 «X» non è valido in colonna 7")), "{found:?}");
         assert!(found.iter().any(|message| message.starts_with("5:71 La parola supera la colonna 72")), "{found:?}");
+    }
+
+    #[test]
+    fn accepts_code_up_to_column_72_followed_by_the_identification_area() {
+        let line = |code: &str, id: &str| format!("{:06} {code:<65}{id}\n", 100);
+        let text = [line("PROCEDURE DIVISION.", "PAYROLL1"), line("P.", "PAYROLL1"), line(&format!("    DISPLAY '{}'.", "A".repeat(50)), "PAYROLL1")].concat();
+        assert_eq!(messages(&text), Vec::<String>::new());
+    }
+
+    #[test]
+    fn does_not_report_copybook_names_and_qualifiers_as_undeclared() {
+        let dir = std::env::temp_dir().join(format!("steroitor-cobol-copy-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("ERRHANDL.cpy"), "       ERR-PARA.\n           DISPLAY 'ERRORE'.\n").unwrap();
+        let text = fixed(&["DATA DIVISION.", "WORKING-STORAGE SECTION.", "01 WS-REC.", "    05 WS-X PIC X.", "PROCEDURE DIVISION.", "P.", "    DISPLAY WS-X OF WS-REC", "    DISPLAY WS-X IN OTHER-REC", "    PERFORM ERR-PARA.", "    COPY ERRHANDL."]);
+        let found = messages_in(&text, Some(&dir));
+        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!(found, Vec::<String>::new());
     }
 
     #[test]

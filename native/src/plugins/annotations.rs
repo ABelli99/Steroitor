@@ -2,13 +2,19 @@
 //! `@Value("${…}")` dai file application. Controllo: quello che il compilatore non vede (proxy di Spring, path
 //! variable, proprietà mancanti, iniezione nei campi) e le combinazioni di Lombok che non compilano o non fanno quello
 //! che sembra. Le annotazioni contano solo se gli import le fanno risalire a Spring o a Lombok.
-use std::collections::BTreeSet;
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
 use std::path::Path;
+use std::rc::Rc;
 
 use super::jvm_source::{is_ident, mask};
 use super::protocol::Diagnostic;
-use super::{position_of, Local};
+use super::{from_disk, position_of, DiskCache, Local};
+
+thread_local! {
+    static PROPERTIES: DiskCache<Option<Vec<String>>> = RefCell::default();
+}
 
 type Table = &'static [(&'static str, &'static [(&'static str, &'static [&'static str])])];
 
@@ -860,8 +866,16 @@ fn yaml_keys(content: &str) -> Vec<String> {
 }
 
 /// Chiavi dei file application*/bootstrap* (.properties, .yml, .yaml) in src/main/resources e nella sua cartella
-/// config; None se il progetto non ne ha.
-pub fn properties(root: &Path) -> Option<Vec<String>> {
+/// config; None se il progetto non ne ha. Si rileggono solo dopo che i file sono cambiati (`forget`).
+pub fn properties(root: &Path) -> Rc<Option<Vec<String>>> {
+    from_disk(&PROPERTIES, root, || read_properties(root))
+}
+
+pub fn forget() {
+    PROPERTIES.with_borrow_mut(HashMap::clear);
+}
+
+fn read_properties(root: &Path) -> Option<Vec<String>> {
     let resources = root.join("src").join("main").join("resources");
     let mut keys = Vec::new();
     let mut found = false;
