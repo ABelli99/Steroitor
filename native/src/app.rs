@@ -3245,6 +3245,8 @@ impl App {
         let root_text = root.to_string_lossy().into_owned();
         let head = self.worker.now(|git| git.head_content(&root_text, &path)).ok().flatten().map(|file| file.content).unwrap_or_default();
         let current = std::fs::read(&path).map(|bytes| decode(&bytes).content).unwrap_or_default();
+        let binary = |text: &str| text.contains('\0');
+        let (head, current) = if binary(&head) || binary(&current) { (String::new(), "(file binario)".to_string()) } else { (head, current) };
         self.panel.set_preview(Some(relative), &head, &current, &self.palette, self.settings.borrow().editor.font_size_fraction());
         self.invalidate();
     }

@@ -41,6 +41,20 @@ pub struct List {
     selected: Cell<Option<usize>>,
     row_height: Cell<i32>,
     background: u32,
+    /// Delta della rotella non ancora diventato righe.
+    wheel: Cell<isize>,
+}
+
+/// Una tacca della rotella (120) fa tre righe.
+const WHEEL_PER_ROW: isize = 40;
+
+/// Prima riga visibile: la lista non scorre oltre l'ultima pagina piena.
+fn clamp_top(top: isize, rows: usize, visible: usize) -> usize {
+    top.clamp(0, rows.saturating_sub(visible) as isize) as usize
+}
+
+fn wheel_rows(pending: isize) -> (isize, isize) {
+    (pending / WHEEL_PER_ROW, pending % WHEEL_PER_ROW)
 }
 
 fn list_of(hwnd: HWND) -> Option<&'static List> {
@@ -72,7 +86,7 @@ impl List {
             }
             hwnd
         };
-        List { hwnd, rows: Cell::new(0), top: Cell::new(0), selected: Cell::new(None), row_height: Cell::new(22), background }
+        List { hwnd, rows: Cell::new(0), top: Cell::new(0), selected: Cell::new(None), row_height: Cell::new(22), background, wheel: Cell::new(0) }
     }
 
     /// Da chiamare quando la lista ha il suo indirizzo definitivo (dentro l'app, che è 'static).
@@ -91,9 +105,7 @@ impl List {
         if self.selected.get().is_some_and(|selected| selected >= rows) {
             self.selected.set(None);
         }
-        self.top.set(self.top.get().min(rows.saturating_sub(1)));
-        self.update_scroll();
-        self.redraw();
+        self.scroll_to(self.top.get() as isize);
     }
 
     pub fn redraw(&self) {
@@ -125,10 +137,18 @@ impl List {
     }
 
     fn scroll_to(&self, top: isize) {
-        let max = self.rows.get().saturating_sub(self.visible_rows()) as isize;
-        self.top.set(top.clamp(0, max.max(0)) as usize);
+        self.top.set(clamp_top(top, self.rows.get(), self.visible_rows()));
         self.update_scroll();
         self.redraw();
+    }
+
+    /// Rotella e touchpad: i touchpad mandano delta piccoli, che si sommano finché fanno almeno una riga.
+    fn wheel(&self, delta: isize) {
+        let (rows, rest) = wheel_rows(self.wheel.get() + delta);
+        self.wheel.set(rest);
+        if rows != 0 {
+            self.scroll_to(self.top.get() as isize - rows);
+        }
     }
 
     pub fn selected(&self) -> Option<usize> {
@@ -232,7 +252,7 @@ unsafe extern "system" fn list_proc(hwnd: HWND, message: u32, wparam: WPARAM, lp
         }
         WM_ERASEBKGND => 1,
         WM_SIZE => {
-            list.update_scroll();
+            list.scroll_to(list.top.get() as isize);
             0
         }
         WM_VSCROLL => {
@@ -254,8 +274,7 @@ unsafe extern "system" fn list_proc(hwnd: HWND, message: u32, wparam: WPARAM, lp
             0
         }
         WM_MOUSEWHEEL => {
-            let delta = ((wparam >> 16) & 0xFFFF) as i16 as isize;
-            list.scroll_to(list.top.get() as isize - delta / 40);
+            list.wheel(((wparam >> 16) & 0xFFFF) as i16 as isize);
             0
         }
         WM_LBUTTONDOWN | WM_RBUTTONDOWN => {
@@ -304,6 +323,20 @@ pub fn decode_event(lparam: LPARAM) -> (ListEvent, usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn after_a_filter_shrinks_the_list_the_last_page_stays_full() {
+        assert_eq!(clamp_top(500, 10, 8), 2);
+        assert_eq!(clamp_top(500, 5, 8), 0);
+        assert_eq!(clamp_top(-3, 100, 8), 0);
+    }
+
+    #[test]
+    fn small_touchpad_deltas_add_up_to_whole_rows() {
+        assert_eq!(wheel_rows(15), (0, 15));
+        assert_eq!(wheel_rows(15 + 30), (1, 5));
+        assert_eq!(wheel_rows(-120), (-3, 0));
+    }
 
     #[test]
     fn round_trips_events_through_lparam() {

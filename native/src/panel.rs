@@ -592,7 +592,8 @@ impl Panel {
     /// Colonna del log tra i branch e, se c'è un commit selezionato, i dettagli.
     fn git_center(&self, body: &RECT, details: bool, scale: &impl Fn(i32) -> i32) -> RECT {
         let left = body.left + scale(BRANCHES_WIDTH);
-        let width = scale(self.details_width.get()).min(body.right - left - scale(LOG_MIN)).max(scale(DETAILS_MIN));
+        // In un pannello molto stretto i dettagli non coprono mai i branch.
+        let width = scale(self.details_width.get()).min(body.right - left - scale(LOG_MIN)).max(scale(DETAILS_MIN)).min((body.right - left).max(0));
         RECT { left, right: if details { body.right - width } else { body.right }, ..*body }
     }
 

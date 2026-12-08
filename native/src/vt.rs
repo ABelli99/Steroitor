@@ -96,8 +96,10 @@ impl Screen {
             return;
         }
         let pushed = self.rows.saturating_sub(rows).min(self.row);
-        for line in self.lines.drain(..pushed).collect::<Vec<_>>() {
-            self.push_scrollback(line);
+        let removed: Vec<Line> = self.lines.drain(..pushed).collect();
+        // Le righe di vim o less (schermo alternativo) non sono storia del terminale.
+        if self.alternate.is_none() {
+            removed.into_iter().for_each(|line| self.push_scrollback(line));
         }
         self.row -= pushed;
         self.lines.resize(rows, vec![BLANK; cols]);
@@ -136,7 +138,8 @@ impl Screen {
         for _ in 0..count.min(self.bottom - self.top + 1) {
             let line = self.lines.remove(self.top);
             self.lines.insert(self.bottom, self.blank_line());
-            if self.top == 0 && self.alternate.is_none() {
+            // Come xterm: nello scrollback solo con la regione a tutto schermo (una barra di stato fissa non lo riempie).
+            if self.top == 0 && self.bottom == self.rows - 1 && self.alternate.is_none() {
                 self.push_scrollback(line);
             }
         }
@@ -537,6 +540,22 @@ mod tests {
         assert_eq!(row_text(&screen.lines[1]), "b");
         assert_eq!(row_text(&screen.lines[2]), "c");
         assert!(screen.scrollback.is_empty());
+    }
+
+    #[test]
+    fn shrinking_with_the_alternate_screen_leaves_the_scrollback_alone() {
+        let mut screen = Screen::new(5, 3);
+        feed(&mut screen, b"\x1b[?1049hvim\r\n2\r\n3");
+        screen.resize(5, 2);
+        assert!(screen.scrollback.is_empty());
+    }
+
+    #[test]
+    fn scrolling_a_region_above_a_status_line_does_not_fill_the_scrollback() {
+        let mut screen = Screen::new(5, 3);
+        feed(&mut screen, b"\x1b[1;2r\x1b[1;1Ha\r\nb\r\nc");
+        assert!(screen.scrollback.is_empty());
+        assert_eq!(row_text(&screen.lines[1]), "c");
     }
 
     #[test]

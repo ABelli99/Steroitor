@@ -43,9 +43,14 @@ fn lines(text: &str) -> Vec<&str> {
     text.lines().collect()
 }
 
+/// Diff a righe con un tetto di tempo: senza, un lock file o un bundle minificato bloccano la UI per secondi.
+fn line_diff<'a>(old: &'a [&'a str], new: &'a [&'a str]) -> similar::TextDiff<'a, 'a, 'a, str> {
+    TextDiff::configure().timeout(std::time::Duration::from_millis(200)).diff_slices(old, new)
+}
+
 pub fn align(left: &str, right: &str) -> Aligned {
     let (old, new) = (lines(left), lines(right));
-    let diff = TextDiff::from_slices(&old, &new);
+    let diff = line_diff(&old, &new);
     let mut aligned = Aligned { left: Side::default(), right: Side::default(), changes: Vec::new() };
     for op in diff.ops() {
         let (kind, old_range, new_range) = match *op {
@@ -71,7 +76,7 @@ pub fn align(left: &str, right: &str) -> Aligned {
 pub fn changed_lines(base: &str, text: &str) -> Vec<Kind> {
     let (old, new) = (lines(base), lines(text));
     let mut kinds = vec![Kind::Same; new.len()];
-    for op in TextDiff::from_slices(&old, &new).ops() {
+    for op in line_diff(&old, &new).ops() {
         let (kind, range) = match *op {
             DiffOp::Insert { new_index, new_len, .. } => (Kind::Added, new_index..new_index + new_len),
             DiffOp::Replace { new_index, new_len, .. } => (Kind::Modified, new_index..new_index + new_len),

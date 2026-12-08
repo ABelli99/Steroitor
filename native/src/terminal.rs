@@ -480,7 +480,13 @@ impl Terminal {
             self.high_surrogate.set(unit);
             return;
         }
-        let units: Vec<u16> = if (0xDC00..0xE000).contains(&unit) { vec![self.high_surrogate.replace(0), unit] } else { vec![unit] };
+        // Un surrogato basso senza il suo alto non si manda: diventerebbe un NUL per la shell.
+        let low = (0xDC00..0xE000).contains(&unit);
+        let high = self.high_surrogate.replace(0);
+        if low && high == 0 {
+            return;
+        }
+        let units = if low { vec![high, unit] } else { vec![unit] };
         let mut bytes = if alt { vec![0x1B] } else { Vec::new() };
         bytes.extend(String::from_utf16_lossy(&units).bytes());
         self.write(&bytes);
